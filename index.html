@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>SIM-PIP SMPN 1 Gondang — Aplikasi Laporan & Administrasi PIP</title>
+  <meta name="description" content="Aplikasi Laporan PIP Terpadu SMPN 1 Gondang: Surat Keterangan, Surat Pemberitahuan Ortu, Penggunaan Dana, Foto & Berkas Pendukung 1 Halaman, SK Nominasi, Cetak Presisi A4/F4, DOCX/PDF/Excel.">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Laporan PIP">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./src/styles.css">
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Top Navbar (Hidden on Print) -->
+    <header class="topbar no-print">
+      <div class="topbar-inner">
+        <div class="brand" id="btn-brand-home" role="button" tabindex="0">
+          <img class="brand-logo" src="./assets/img/logo-smpn1.png" alt="Logo SMPN 1 Gondang">
+          <div class="brand-text">
+            <span class="brand-title">SIM-PIP SMPN 1 Gondang</span>
+            <span class="brand-sub">NPSN 20502646 &bull; Offline PWA Ready</span>
+          </div>
+        </div>
+
+        <nav class="nav-primary" aria-label="Menu Utama">
+          <button class="nav-btn active" data-tab="dashboard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Dashboard</span>
+          </button>
+          <button class="nav-btn" data-tab="siswa">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Data &amp; Foto</span>
+          </button>
+          <button class="nav-btn" data-tab="cetak">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            <span>Pusat Cetak</span>
+          </button>
+          <button class="nav-btn" data-tab="nominasi">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>SK Nominasi</span>
+          </button>
+          <button class="nav-btn" data-tab="lapor">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            <span>Portal Siswa</span>
+          </button>
+          <button class="nav-btn" data-tab="petunjuk">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Petunjuk</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button id="btn-install-pwa" class="btn-install hidden" title="Pasang aplikasi di HP atau Komputer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Install App</span>
+          </button>
+          <button id="btn-refresh-cache" class="btn-icon" title="Refresh Data dari Database">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button id="btn-more-menu" class="btn-more" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <span>Lainnya</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Overflow Drawer Menu -->
+      <div id="more-drawer" class="more-drawer hidden">
+        <div class="more-drawer-grid">
+          <button class="drawer-item" data-tab="nota">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <div><strong>Rekap Nota &amp; Saldo</strong><span>Pantau pemanfaatan &amp; sisa dana semua siswa</span></div>
+          </button>
+          <button class="drawer-item" data-tab="wali">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
+            <div><strong>Alih Wali &amp; Pernyataan</strong><span>Surat Pindah Wali &amp; Pernyataan Struk/Nota</span></div>
+          </button>
+          <button class="drawer-item" data-tab="dokumen_tim">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            <div><strong>SK Tim, Cover &amp; Monev</strong><span>Dokumen pelengkap dari XLSB siap cetak</span></div>
+          </button>
+          <button class="drawer-item" data-tab="sync">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <div><strong>Impor XLSB, Ekspor &amp; Sync</strong><span>Impor SIPINTAR, Backup JSON &amp; Gabung antar HP/PC</span></div>
+          </button>
+          <button class="drawer-item" data-tab="pengaturan">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <div><strong>Pengaturan Sekolah &amp; PWA</strong><span>Kop, Kepala Sekolah, No. Surat &amp; Panduan Install</span></div>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Dynamic View Container -->
+    <main id="main-content" class="main-wrap">
+      <div class="loading-box">Memuat database SIM-PIP SMPN 1 Gondang...</div>
+    </main>
+
+    <!-- Application Footer (Dynamic Year, Hidden on Print) -->
+    <footer class="app-footer no-print">
+      <div class="app-footer-inner">
+        <span><strong>SIM-PIP SMPN 1 Gondang</strong> by <strong>Ilyas Auliya Alqarany</strong> &copy; @<span id="footer-year"></span></span>
+        <span class="app-footer-sub">Aplikasi Laporan PIP Terpadu &bull; Offline PWA &amp; GitHub Pages Ready</span>
+      </div>
+    </footer>
+
+    <!-- Toast Notification -->
+    <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
+
+    <!-- Modal Overlay for Student Editor / Help -->
+    <div id="modal-root" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Bundled Offline Vendor Libraries -->
+  <script src="./vendor/xlsx.full.min.js"></script>
+  <script src="./vendor/docx.umd.js"></script>
+  <script src="./vendor/jspdf.umd.min.js"></script>
+  <script src="./vendor/html2canvas.min.js"></script>
+  <script src="./vendor/jszip.min.js"></script>
+
+  <!-- Main App Entry -->
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

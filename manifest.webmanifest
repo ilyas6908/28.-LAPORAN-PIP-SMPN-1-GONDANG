@@ -1,0 +1,40 @@
+{
+  "name": "SIM-PIP SMPN 1 Gondang",
+  "short_name": "Laporan PIP",
+  "description": "Aplikasi Laporan & Administrasi Program Indonesia Pintar (SK Penerima, Pemberitahuan Ortu, Penggunaan Dana, Foto & Berkas 1 Halaman, SK Nominasi) siap cetak A4/F4 & ekspor DOCX/PDF/Excel.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "lang": "id-ID",
+  "icons": [
+    {
+      "src": "./assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Data & Foto Siswa",
+      "short_name": "Siswa & Foto",
+      "url": "./#siswa",
+      "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Pusat Cetak A4/F4",
+      "short_name": "Pusat Cetak",
+      "url": "./#cetak",
+      "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

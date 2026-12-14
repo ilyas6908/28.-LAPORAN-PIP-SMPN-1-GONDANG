@@ -1,0 +1,2817 @@
+import {
+  buildFullBackupJson,
+  buildStudentPackageJson,
+  pullReportsFromGasCloud,
+  submitReportToGasCloud,
+  verifyStudentForPortal,
+  computeDashboardStats,
+  computeUsageTotals,
+  createDefaultBerkas,
+  createDefaultUsage,
+  deleteNominasi,
+  deleteStudent,
+  deleteWali,
+  formatRupiah,
+  getBerkasReadiness,
+  getCache,
+  importBackupJson,
+  initDatabase,
+  logDocumentExport,
+  mergeNominasiBulk,
+  mergePenerimaBulk,
+  queryNominasi,
+  queryPenerima,
+  replaceNominasiBulk,
+  replacePenerimaBulk,
+  resetAllToDefaultSeed,
+  saveBerkas,
+  saveNominasi,
+  saveProfil,
+  saveStudent,
+  saveUsage,
+  saveWali,
+  validatePenggunaanDana
+} from './db.js';
+import {
+  buildStudentPortalUrl,
+  downloadJsonFile,
+  downloadStudentReportPdf,
+  exportBatchPdfZip,
+  exportToDocxNative,
+  exportToExcelXlsx,
+  exportToPdfDirect,
+  sendNotificationPdfToParent,
+  sendStudentPackageToSchoolWa,
+  triggerBrowserPrint
+} from './exporters.js';
+import {
+  compressImageFile,
+  inspectSpreadsheetFile,
+  parseSheetToStudentRows,
+  rotateDataUrl
+} from './importer.js';
+import {
+  DOC_CATALOG,
+  esc,
+  getDocMeta,
+  renderDocumentPreviewHtml,
+  renderFormDanaPlusBerkas,
+  renderSkNominasiAktivasi,
+  renderSuratPemberitahuan
+} from './templates.js';
+
+const state = {
+  activeTab: 'dashboard',
+  siswaQuery: { search: '', rombel: 'ALL', tahap: 'ALL', statusBerkas: 'ALL', page: 1, pageSize: 15 },
+  nomQuery: { search: '', tahap: 'ALL', page: 1, pageSize: 25 },
+  printConfig: {
+    jenis: 'paket_lengkap',
+    targetMode: 'single', // 'single' | 'filtered' | 'all'
+    selectedStudentId: '',
+    filterRombel: 'ALL',
+    filterTahap: 'ALL',
+    selectedNomId: '',
+    selectedWaliId: '',
+    paper: 'F4',
+    orientation: 'portrait',
+    scale: 100,
+    modeBerkas: 'satuhalaman',
+    includeStamp: true,
+    includeSk: true
+  },
+  deferredInstallPrompt: null,
+  isExporting: false,
+  importPreview: null,
+  petunjukTab: 'siswa',
+  portalState: {
+    verifiedStudentId: null,
+    nisnInput: '',
+    dobInput: '',
+    subStep: 1,
+    draftUsage: null,
+    draftBerkas: null,
+    lastCloudResult: null,
+    verifyError: ''
+  }
+};
+
+const mainEl = document.getElementById('main-content');
+const modalRoot = document.getElementById('modal-root');
+const moreDrawer = document.getElementById('more-drawer');
+const btnMoreMenu = document.getElementById('btn-more-menu');
+const btnInstallPwa = document.getElementById('btn-install-pwa');
+
+function showToast(message, isError = false) {
+  const wrap = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = 'toast' + (isError ? ' error' : '');
+  el.textContent = message;
+  wrap.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 3800);
+}
+
+function openModal(html) {
+  modalRoot.innerHTML = html;
+  modalRoot.classList.remove('hidden');
+}
+
+function closeModal() {
+  modalRoot.classList.add('hidden');
+  modalRoot.innerHTML = '';
+}
+
+function setActiveTab(tab) {
+  state.activeTab = tab;
+  moreDrawer.classList.add('hidden');
+  btnMoreMenu.setAttribute('aria-expanded', 'false');
+  document.querySelectorAll('.nav-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  window.location.hash = tab;
+  renderCurrentView();
+}
+
+function openInPrintCenter(jenis, opts = {}) {
+  const meta = getDocMeta(jenis);
+  state.printConfig.jenis = jenis;
+  state.printConfig.paper = opts.paper || meta.recPaper;
+  state.printConfig.orientation = opts.orientation || meta.recOrient;
+  if (opts.studentId) {
+    state.printConfig.selectedStudentId = opts.studentId;
+    state.printConfig.targetMode = 'single';
+  }
+  if (opts.nomId) state.printConfig.selectedNomId = opts.nomId;
+  if (opts.waliId) state.printConfig.selectedWaliId = opts.waliId;
+  if (opts.targetMode) state.printConfig.targetMode = opts.targetMode;
+  setActiveTab('cetak');
+}
+
+async function handleSendPdfToParent(item, isNominasi = false) {
+  if (!item) return;
+  const cache = getCache();
+  showToast(`Menyiapkan PDF pemberitahuan untuk ${item.namaPd}...`);
+  try {
+    const opts = { paper: 'F4', orientation: 'portrait', scale: 100, includeStamp: true };
+    const htmlString = isNominasi
+      ? renderSkNominasiAktivasi(item, cache.nominasi.length, cache.profil, opts)
+      : renderSuratPemberitahuan(item, cache.profil, opts);
+    const res = await sendNotificationPdfToParent({
+      student: item,
+      htmlString,
+      profil: cache.profil,
+      paper: 'F4',
+      orientation: 'portrait',
+      isNominasi
+    });
+    if (res.method === 'web_share') {
+      showToast(`PDF ${res.fileName} berhasil dibagikan.`);
+    } else if (res.method === 'download_and_wa') {
+      showToast(
+        res.hasPhone
+          ? `PDF diunduh & WhatsApp dibuka. Silakan lampirkan file ${res.fileName}.`
+          : `PDF diunduh & WhatsApp dibuka (Isi No. HP Ortu pada tombol Ubah agar chat langsung menuju nomor ortu).`
+      );
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+/**
+ * Shared quick Excel/CSV import modal accessible directly from Data & Foto, SK Nominasi, or Sync.
+ */
+function openQuickImportModal(defaultTarget = 'penerima') {
+  let parsedState = null;
+
+  const renderImportModal = () => {
+    const sheetSection = parsedState
+      ? [
+          '<div class="alert alert-ok" style="margin-top:0.75rem;">',
+          '  <strong>File siap:</strong> ', esc(parsedState.fileName), '<br>',
+          '  <span>Terdeteksi <strong>', parsedState.rowCount, '</strong> baris data siswa pada sheet terpilih.</span>',
+          '</div>',
+          '<div class="field-grid" style="margin-top:0.65rem;">',
+          '  <div class="field"><label>Pilih Sheet Sumber</label><select class="input" id="qi-sheet">',
+          parsedState.sheetNames
+            .map((n) => '<option value="' + esc(n) + '"' + (n === parsedState.selectedSheet ? ' selected' : '') + '>' + esc(n) + '</option>')
+            .join(''),
+          '  </select></div>',
+          '  <div class="field"><label>Simpan Ke Tabel</label><select class="input" id="qi-target">',
+          '    <option value="penerima"' + (parsedState.target === 'penerima' ? ' selected' : '') + '>Data Penerima PIP Aktif</option>',
+          '    <option value="nominasi"' + (parsedState.target === 'nominasi' ? ' selected' : '') + '>Data SK Nominasi Aktivasi</option>',
+          '  </select></div>',
+          '  <div class="field"><label>Mode Impor</label><select class="input" id="qi-mode">',
+          '    <option value="merge"' + (parsedState.mode === 'merge' ? ' selected' : '') + '>Gabung / Perbarui Data (Foto &amp; Nota lama tetap aman)</option>',
+          '    <option value="replace"' + (parsedState.mode === 'replace' ? ' selected' : '') + '>Ganti Semua Daftar Tabel Ini</option>',
+          '  </select></div>',
+          '</div>'
+        ].join('')
+      : '<div class="alert alert-info" style="margin-top:0.75rem;">Mendukung file <strong>.xlsb</strong>, <strong>.xlsx</strong>, <strong>.xls</strong>, dan <strong>.csv</strong> unduhan SIPINTAR atau Excel sekolah.</div>';
+
+    openModal([
+      '<div class="modal-card" style="max-width:680px;">',
+      '  <div class="modal-header"><div><h2>Import Data Excel / CSV (', defaultTarget === 'nominasi' ? 'SK Nominasi' : 'Penerima PIP', ')</h2><small>Impor cepat langsung ke tabel tanpa harus ke menu terpisah</small></div><button class="btn btn-sm" id="qi-close">Tutup</button></div>',
+      '  <div class="modal-body">',
+      '    <label class="btn btn-primary" style="cursor:pointer;">Pilih File Excel / CSV (.xlsb, .xlsx, .csv)<input type="file" id="qi-file" accept=".xlsb,.xlsx,.xls,.csv" class="hidden"></label>',
+      sheetSection,
+      '  </div>',
+      '  <div class="modal-footer">',
+      '    <button class="btn" id="qi-cancel">Batal</button>',
+      '    <button class="btn btn-emerald" id="qi-commit"', parsedState && parsedState.rowCount > 0 ? '' : ' disabled', '>Terapkan Data Impor</button>',
+      '  </div>',
+      '</div>'
+    ].join(''));
+
+    document.getElementById('qi-close').addEventListener('click', closeModal);
+    document.getElementById('qi-cancel').addEventListener('click', closeModal);
+    document.getElementById('qi-file').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const info = await inspectSpreadsheetFile(file);
+        const preferred =
+          defaultTarget === 'nominasi'
+            ? info.sheetNames.find((n) => /nom/i.test(n)) || info.sheetNames[0]
+            : info.sheetNames.find((n) => /2026-55|full|pip/i.test(n)) || info.sheetNames[0];
+        let rows = [];
+        try {
+          rows = parseSheetToStudentRows(info.workbook, preferred);
+        } catch {
+          rows = [];
+        }
+        parsedState = {
+          ...info,
+          selectedSheet: preferred,
+          target: defaultTarget,
+          mode: 'merge',
+          rowCount: rows.length,
+          rows
+        };
+        renderImportModal();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    if (parsedState) {
+      document.getElementById('qi-sheet').addEventListener('change', (e) => {
+        parsedState.selectedSheet = e.target.value;
+        try {
+          parsedState.rows = parseSheetToStudentRows(parsedState.workbook, parsedState.selectedSheet);
+          parsedState.rowCount = parsedState.rows.length;
+        } catch (err) {
+          parsedState.rows = [];
+          parsedState.rowCount = 0;
+          showToast(err.message, true);
+        }
+        renderImportModal();
+      });
+      document.getElementById('qi-target').addEventListener('change', (e) => {
+        parsedState.target = e.target.value;
+      });
+      document.getElementById('qi-mode').addEventListener('change', (e) => {
+        parsedState.mode = e.target.value;
+      });
+      document.getElementById('qi-commit').addEventListener('click', async () => {
+        if (!parsedState.rows.length) return;
+        const count =
+          parsedState.target === 'nominasi'
+            ? parsedState.mode === 'replace'
+              ? await replaceNominasiBulk(parsedState.rows)
+              : await mergeNominasiBulk(parsedState.rows)
+            : parsedState.mode === 'replace'
+            ? await replacePenerimaBulk(parsedState.rows)
+            : await mergePenerimaBulk(parsedState.rows);
+        const targetTab = parsedState.target === 'nominasi' ? 'nominasi' : 'siswa';
+        closeModal();
+        showToast(`Berhasil mengimpor ${count} data (${parsedState.mode === 'replace' ? 'Ganti Semua' : 'Gabung/Update'}).`);
+        setActiveTab(targetTab);
+      });
+    }
+  };
+
+  renderImportModal();
+}
+
+// =========================================================================
+// VIEW RENDERERS
+// =========================================================================
+
+function renderCurrentView() {
+  const cache = getCache();
+  if (!cache.initialized) return;
+
+  if (!state.printConfig.selectedStudentId && cache.penerima.length) {
+    state.printConfig.selectedStudentId = cache.penerima[0].id;
+  }
+  if (!state.printConfig.selectedNomId && cache.nominasi.length) {
+    state.printConfig.selectedNomId = cache.nominasi[0].id;
+  }
+  if (!state.printConfig.selectedWaliId && cache.waliList.length) {
+    state.printConfig.selectedWaliId = cache.waliList[0].id;
+  }
+
+  switch (state.activeTab) {
+    case 'dashboard':
+      renderDashboardView();
+      break;
+    case 'siswa':
+      renderSiswaView();
+      break;
+    case 'cetak':
+      renderCetakView();
+      break;
+    case 'nominasi':
+      renderNominasiView();
+      break;
+    case 'nota':
+      renderNotaView();
+      break;
+    case 'wali':
+      renderWaliView();
+      break;
+    case 'dokumen_tim':
+      renderDokumenTimView();
+      break;
+    case 'sync':
+      renderSyncView();
+      break;
+    case 'pengaturan':
+      renderPengaturanView();
+      break;
+    case 'lapor':
+      renderPortalSiswaView();
+      break;
+    case 'petunjuk':
+      renderPetunjukView();
+      break;
+    default:
+      renderDashboardView();
+  }
+}
+
+function renderDashboardView() {
+  const cache = getCache();
+  const stats = computeDashboardStats();
+  const profil = cache.profil;
+
+  mainEl.innerHTML = [
+    '<div class="page-head">',
+    '  <div>',
+    '    <h1>Dashboard Laporan PIP &mdash; ', esc(profil.nomenklatur), '</h1>',
+    '    <p>Tahun Pelajaran ', esc(profil.tahunPelajaran), ' &bull; Plt. Kepsek: ', esc(profil.kepalaSekolah), '</p>',
+    '  </div>',
+    '  <div class="btn-row">',
+    '    <button class="btn btn-emerald" id="dash-go-cetak">Buka Pusat Cetak A4/F4</button>',
+    '    <button class="btn btn-primary" id="dash-go-siswa">Kelola Foto &amp; Dana Siswa</button>',
+    '  </div>',
+    '</div>',
+
+    '<div class="stats-grid">',
+    '  <div class="stat-card">',
+    '    <div class="stat-label">Penerima PIP Aktif</div>',
+    '    <div class="stat-val">', stats.totalSiswa, ' Siswa</div>',
+    '    <div class="stat-sub">Total Alokasi: <strong>', formatRupiah(stats.totalNominal), '</strong></div>',
+    '  </div>',
+    '  <div class="stat-card">',
+    '    <div class="stat-label">Kesiapan Berkas &amp; Foto</div>',
+    '    <div class="stat-val">', stats.siapCetak, ' / ', stats.totalSiswa, '</div>',
+    '    <div class="stat-sub">Sebagian: ', stats.berkasSebagian, ' &bull; Belum diisi: ', stats.belumDiisi, '</div>',
+    '  </div>',
+    '  <div class="stat-card">',
+    '    <div class="stat-label">SK Nominasi Aktivasi</div>',
+    '    <div class="stat-val">', stats.totalNominasi, ' Siswa</div>',
+    '    <div class="stat-sub">Perlu aktivasi rekening: ', stats.tahapAktivasi, ' penerima aktif</div>',
+    '  </div>',
+    '  <div class="stat-card">',
+    '    <div class="stat-label">Pengawasan Anti-Monev</div>',
+    '    <div class="stat-val">', stats.jumlahMonevWarn, ' Catatan</div>',
+    '    <div class="stat-sub">Total belanja terinput: <strong>', formatRupiah(stats.totalPengeluaranAll), '</strong></div>',
+    '  </div>',
+    '</div>',
+
+    '<div class="grid-2">',
+    '  <div class="card">',
+    '    <div class="card-title">Akses Cepat Dokumen Siap Cetak</div>',
+    '    <div class="btn-row" style="flex-direction:column; align-items:stretch;">',
+    '      <button class="btn" data-quick-doc="paket_lengkap"><strong>1. Paket Lengkap Laporan Per Siswa / Massal 55 Anak</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+    '      <button class="btn" data-quick-doc="surat_keterangan"><strong>2. Surat Keterangan Penerima PIP</strong> <span class="badge badge-blue">A4 Portrait</span></button>',
+    '      <button class="btn" data-quick-doc="surat_pemberitahuan"><strong>3. Surat Pemberitahuan Ortu (+ Slip Potong)</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+    '      <button class="btn" data-quick-doc="form_dana_berkas"><strong>4. Form Penggunaan Dana + Foto + Berkas 1 Halaman</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+    '      <button class="btn" data-quick-doc="sk_nominasi_aktivasi"><strong>5. SK Nominasi: Surat Aktivasi &amp; Tanda Terima</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+    '      <button class="btn" data-quick-doc="daftar_penerima_kolektif"><strong>6. Daftar Penerima PIP Kolektif 55 Siswa</strong> <span class="badge badge-warn">F4 Landscape</span></button>',
+    '    </div>',
+    '  </div>',
+
+    '  <div class="card">',
+    '    <div class="card-title">Saran Presisi Kertas (A4 / F4 &mdash; Portrait &amp; Landscape)</div>',
+    '    <div class="table-wrap">',
+    '      <table class="data-table">',
+    '        <thead><tr><th>Dokumen</th><th>Saran Terbaik</th><th>Alasan Teknis</th></tr></thead>',
+    '        <tbody>',
+    '          <tr><td><strong>Surat Keterangan PIP</strong></td><td><span class="badge badge-blue">A4 Portrait</span></td><td>Pas 1 halaman tanpa memotong stempel &amp; TTD kepala sekolah.</td></tr>',
+    '          <tr><td><strong>Surat Pemberitahuan Ortu</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Memuat kop, rincian rekening, infografik, &amp; slip potong bawah secara lega.</td></tr>',
+    '          <tr><td><strong>Form Dana + Foto + Berkas</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Berkas 1 halaman (KTP Bapak-Ibu atas-bawah + KK + Akta) lebih tajam terbaca.</td></tr>',
+    '          <tr><td><strong>Daftar 55 Siswa &amp; SK Nominasi</strong></td><td><span class="badge badge-warn">F4 Landscape</span></td><td>Menampung banyak kolom (NISN, NIK, Rekening, VA, SK) tanpa font mengecil.</td></tr>',
+    '        </tbody>',
+    '      </table>',
+    '    </div>',
+    '  </div>',
+    '</div>'
+  ].join('');
+
+  document.getElementById('dash-go-cetak').addEventListener('click', () => setActiveTab('cetak'));
+  document.getElementById('dash-go-siswa').addEventListener('click', () => setActiveTab('siswa'));
+  mainEl.querySelectorAll('[data-quick-doc]').forEach((btn) => {
+    btn.addEventListener('click', () => openInPrintCenter(btn.dataset.quickDoc));
+  });
+}
+
+// =========================================================================
+// TAB: DATA & FOTO SISWA
+// =========================================================================
+
+function renderSiswaView() {
+  const cache = getCache();
+  const rombels = Array.from(new Set(cache.penerima.map((s) => s.rombel).filter(Boolean))).sort();
+  const tahaps = Array.from(new Set(cache.penerima.map((s) => s.tahapId).filter(Boolean))).sort();
+  const res = queryPenerima(state.siswaQuery);
+
+  const rowsHtml = res.items
+    .map((s) => {
+      const ready = getBerkasReadiness(s.id);
+      const u = cache.penggunaanMap.get(s.id) || createDefaultUsage(s);
+      const b = cache.berkasMap.get(s.id);
+      const val = validatePenggunaanDana(u, b, s);
+      const badgeCls = ready.status === 'Lengkap' ? 'badge-ok' : ready.status === 'Sebagian' ? 'badge-warn' : 'badge-empty';
+      const monevNote = !val.valid
+        ? '<span class="badge badge-red">Saldo Minus</span>'
+        : val.warnings.length && ready.hasUsageInput
+        ? '<span class="badge badge-warn">' + val.warnings.length + ' Peringatan Monev</span>'
+        : '';
+
+      return (
+        '<tr>' +
+        '<td class="ta-center fw-bold">' + esc(s.noUrut) + '</td>' +
+        '<td><strong>' + esc(s.namaPd) + '</strong><span class="sub-meta">NISN: ' + esc(s.nisn) + ' &bull; Ibu: ' + esc(s.namaIbuKandung) + (s.noHpOrtu ? ' &bull; WA: ' + esc(s.noHpOrtu) : '') + '</span></td>' +
+        '<td><strong>' + esc(s.rombel) + '</strong><span class="sub-meta">Tahap ' + esc(s.tahapId) + '</span></td>' +
+        '<td class="fw-mono">' + esc(s.noRekening) + '<span class="sub-meta">VA: ' + esc(s.virtualAcc) + '</span></td>' +
+        '<td><strong>' + formatRupiah(s.nominal) + '</strong><span class="sub-meta">' + esc(s.statusCair) + '</span></td>' +
+        '<td>' +
+        '  <span class="badge ' + badgeCls + '">' + esc(ready.status) + '</span>' +
+        '  <span class="sub-meta">Foto: ' + ready.fotoCount + '/4 &bull; Berkas: ' + ready.docCount + '/3</span>' +
+        (s.statusBerkasFisik && s.statusBerkasFisik !== 'Belum Setor' ? '<span class="badge badge-blue">' + esc(s.statusBerkasFisik) + (s.penerimaBerkasFisik ? ' (' + esc(s.penerimaBerkasFisik) + ')' : '') + '</span>' : '') +
+        '  ' + monevNote +
+        '</td>' +
+        '<td>' +
+        '  <div class="btn-row">' +
+        '    <button class="btn btn-sm btn-primary" data-edit-student="' + esc(s.id) + '">Dana, Foto &amp; Berkas</button>' +
+        '    <button class="btn btn-sm btn-emerald" data-send-wa="' + esc(s.id) + '" title="Kirim Pemberitahuan PDF ke Ortu/Siswa">Kirim PDF WA</button>' +
+        '    <button class="btn btn-sm" data-print-student="' + esc(s.id) + '">Cetak</button>' +
+        '    <button class="btn btn-sm" data-edit-bio="' + esc(s.id) + '">Ubah</button>' +
+        '    <button class="btn btn-sm btn-danger" data-del-student="' + esc(s.id) + '">Hapus</button>' +
+        '  </div>' +
+        '</td>' +
+        '</tr>'
+      );
+    })
+    .join('');
+
+  mainEl.innerHTML = [
+    '<div class="page-head">',
+    '  <div>',
+    '    <h1>Data Siswa, Penggunaan Dana, Foto &amp; Berkas Pendukung</h1>',
+    '    <p>Kelola biodata, penggunaan dana, foto laporan, berkas 1 halaman, impor Excel/CSV, atau kirim PDF pemberitahuan langsung ke WhatsApp ortu.</p>',
+    '  </div>',
+    '  <div class="btn-row">',
+    '    <button class="btn btn-emerald" id="btn-add-student">+ Tambah Siswa</button>',
+    '    <button class="btn btn-blue" id="btn-import-pip">Import Excel / CSV</button>',
+    '    <label class="btn btn-primary" style="cursor:pointer;" title="Terima file Paket-Lapor-PIP-*.json yang dikirim siswa via WhatsApp">Terima Paket Siswa (.json)<input type="file" id="inp-import-student-pkg" accept=".json" class="hidden"></label>',
+    '    <button class="btn btn-emerald" id="btn-pull-cloud-siswa" title="Tarik laporan online siswa dari Google Apps Script (Jika Cloud diaktifkan)">Tarik Laporan Cloud</button>',
+    '    <button class="btn" id="btn-export-xlsx-siswa">Ekspor Excel (.xlsx)</button>',
+    '  </div>',
+    '</div>',
+
+    '<div class="card">',
+    '  <div class="filter-bar">',
+    '    <input class="input" id="q-search" type="search" placeholder="Cari nama siswa, NISN, NIK, No. Rekening, atau No. Urut..." value="', esc(state.siswaQuery.search), '">',
+    '    <select class="input" id="q-rombel"><option value="ALL">Semua Rombel</option>',
+    rombels.map((r) => '<option value="' + esc(r) + '"' + (state.siswaQuery.rombel === r ? ' selected' : '') + '>' + esc(r) + '</option>').join(''),
+    '    </select>',
+    '    <select class="input" id="q-tahap"><option value="ALL">Semua Tahap</option>',
+    tahaps.map((t) => '<option value="' + esc(t) + '"' + (state.siswaQuery.tahap === t ? ' selected' : '') + '>Tahap ' + esc(t) + '</option>').join(''),
+    '    </select>',
+    '    <select class="input" id="q-berkas">',
+    '      <option value="ALL">Semua Status Berkas</option>',
+    '      <option value="Lengkap"' + (state.siswaQuery.statusBerkas === 'Lengkap' ? ' selected' : '') + '>Lengkap</option>',
+    '      <option value="Sebagian"' + (state.siswaQuery.statusBerkas === 'Sebagian' ? ' selected' : '') + '>Sebagian</option>',
+    '      <option value="Belum Lengkap"' + (state.siswaQuery.statusBerkas === 'Belum Lengkap' ? ' selected' : '') + '>Belum Lengkap</option>',
+    '    </select>',
+    '  </div>',
+
+    '  <div class="table-wrap">',
+    '    <table class="data-table">',
+    '      <thead><tr><th>No</th><th>Nama Siswa &amp; Ibu</th><th>Rombel / Tahap</th><th>No. Rekening &amp; VA</th><th>Nominal</th><th>Kelengkapan</th><th>Aksi</th></tr></thead>',
+    '      <tbody>',
+    rowsHtml || '<tr><td colspan="7" class="ta-center">Tidak ada data siswa yang cocok dengan pencarian.</td></tr>',
+    '      </tbody>',
+    '    </table>',
+    '  </div>',
+
+    '  <div class="pagination-bar">',
+    '    <span>Menampilkan ', res.items.length, ' dari ', res.total, ' siswa (Halaman ', res.page, ' / ', res.totalPages, ')</span>',
+    '    <div class="btn-row">',
+    '      <button class="btn btn-sm" id="pg-prev"', res.page <= 1 ? ' disabled' : '', '>Sebelumnya</button>',
+    '      <button class="btn btn-sm" id="pg-next"', res.page >= res.totalPages ? ' disabled' : '', '>Berikutnya</button>',
+    '    </div>',
+    '  </div>',
+    '</div>'
+  ].join('');
+
+  const searchInput = document.getElementById('q-search');
+  searchInput.addEventListener('input', (e) => {
+    state.siswaQuery.search = e.target.value;
+    state.siswaQuery.page = 1;
+    renderSiswaView();
+    const el = document.getElementById('q-search');
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  });
+  document.getElementById('q-rombel').addEventListener('change', (e) => {
+    state.siswaQuery.rombel = e.target.value;
+    state.siswaQuery.page = 1;
+    renderSiswaView();
+  });
+  document.getElementById('q-tahap').addEventListener('change', (e) => {
+    state.siswaQuery.tahap = e.target.value;
+    state.siswaQuery.page = 1;
+    renderSiswaView();
+  });
+  document.getElementById('q-berkas').addEventListener('change', (e) => {
+    state.siswaQuery.statusBerkas = e.target.value;
+    state.siswaQuery.page = 1;
+    renderSiswaView();
+  });
+  document.getElementById('pg-prev').addEventListener('click', () => {
+    if (state.siswaQuery.page > 1) {
+      state.siswaQuery.page--;
+      renderSiswaView();
+    }
+  });
+  document.getElementById('pg-next').addEventListener('click', () => {
+    if (state.siswaQuery.page < res.totalPages) {
+      state.siswaQuery.page++;
+      renderSiswaView();
+    }
+  });
+
+  document.getElementById('btn-add-student').addEventListener('click', () => openStudentFormModal(null));
+  document.getElementById('btn-import-pip').addEventListener('click', () => openQuickImportModal('penerima'));
+  document.getElementById('inp-import-student-pkg').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const payload = JSON.parse(await file.text());
+      const res = await importBackupJson(payload, 'merge');
+      showToast(`Berhasil menerima paket laporan (${res.count} entri) & menggabungkan foto/data!`);
+      renderSiswaView();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      e.target.value = '';
+    }
+  });
+  document.getElementById('btn-pull-cloud-siswa').addEventListener('click', async () => {
+    const prof = getCache().profil || {};
+    if (!prof.gasWebhookUrl) {
+      showToast('URL Cloud Google Apps Script belum diisi. Buka Menu Pengaturan / Petunjuk atau gunakan tombol Terima Paket Siswa (.json).', true);
+      return;
+    }
+    const btn = document.getElementById('btn-pull-cloud-siswa');
+    try {
+      btn.disabled = true;
+      btn.textContent = 'Menarik Cloud...';
+      const res = await pullReportsFromGasCloud(prof.gasWebhookUrl, prof.gasToken, (idx, tot) => {
+        btn.textContent = `Menarik ${idx}/${tot}...`;
+      });
+      showToast(`Cloud selesai: ${res.pulled} dari ${res.totalCloud} laporan siswa digabungkan!`);
+      renderSiswaView();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Tarik Laporan Cloud';
+      }
+    }
+  });
+  document.getElementById('btn-export-xlsx-siswa').addEventListener('click', handleExportExcel);
+
+  mainEl.querySelectorAll('[data-edit-student]').forEach((b) => {
+    b.addEventListener('click', () => openStudentEditorModal(b.dataset.editStudent));
+  });
+  mainEl.querySelectorAll('[data-send-wa]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const stu = cache.penerima.find((x) => x.id === b.dataset.sendWa);
+      handleSendPdfToParent(stu, false);
+    });
+  });
+  mainEl.querySelectorAll('[data-print-student]').forEach((b) => {
+    b.addEventListener('click', () => openInPrintCenter('paket_lengkap', { studentId: b.dataset.printStudent }));
+  });
+  mainEl.querySelectorAll('[data-edit-bio]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const stu = cache.penerima.find((x) => x.id === b.dataset.editBio);
+      if (stu) openStudentFormModal(stu);
+    });
+  });
+  mainEl.querySelectorAll('[data-del-student]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const stu = cache.penerima.find((x) => x.id === b.dataset.delStudent);
+      if (!stu) return;
+      if (confirm(`Hapus siswa "${stu.namaPd}" beserta data penggunaan dana & fotonya?`)) {
+        await deleteStudent(stu.id);
+        showToast(`Siswa ${stu.namaPd} berhasil dihapus.`);
+        renderSiswaView();
+      }
+    });
+  });
+}
+
+function openStudentFormModal(existing = null) {
+  const cache = getCache();
+  const isEdit = Boolean(existing);
+  const nextNo = existing ? existing.noUrut : cache.penerima.reduce((m, s) => Math.max(m, s.noUrut || 0), 0) + 1;
+  const s = existing || {
+    noUrut: nextNo,
+    namaPd: '',
+    kelas: '7',
+    rombel: 'Kelas 7A',
+    nisn: '',
+    nik: '',
+    jenisKelamin: 'L',
+    tempatLahir: 'MOJOKERTO',
+    tanggalLahir: '',
+    namaIbuKandung: '',
+    namaAyah: '',
+    nominal: 750000,
+    noRekening: '',
+    virtualAcc: '',
+    tahapId: '215',
+    nomorSk: '762/PLPP.1.2/BP/SK.215/2026',
+    tanggalSk: '2026-11-13',
+    statusCair: 'Belum Cair',
+    keteranganPencairan: 'Mulai bisa dicairkan PALING CEPAT tanggal 7 Desember 2026',
+    noHpOrtu: '',
+    statusBerkasFisik: 'Belum Setor',
+    penerimaBerkasFisik: ''
+  };
+
+  openModal([
+    '<div class="modal-card" style="max-width:760px;">',
+    '  <div class="modal-header"><div><h2>', isEdit ? 'Ubah Data Siswa Penerima PIP' : 'Tambah Penerima PIP Baru', '</h2><small>No. Urut: ', esc(s.noUrut), isEdit ? ' &bull; ' + esc(s.namaPd) : '', '</small></div><button class="btn btn-sm" id="m-close">Tutup</button></div>',
+    '  <form id="form-student-crud" class="modal-body">',
+    '    <div class="field-grid">',
+    '      <div class="field"><label>No. Urut</label><input class="input" name="noUrut" type="number" value="', esc(s.noUrut), '" required></div>',
+    '      <div class="field"><label>Nama Lengkap Siswa</label><input class="input" name="namaPd" value="', esc(s.namaPd), '" required></div>',
+    '      <div class="field"><label>Kelas (7/8/9)</label><input class="input" name="kelas" value="', esc(s.kelas), '" required></div>',
+    '      <div class="field"><label>Rombel (mis. Kelas 7A)</label><input class="input" name="rombel" value="', esc(s.rombel), '" required></div>',
+    '      <div class="field"><label>Jenis Kelamin (L/P)</label><select class="input" name="jenisKelamin"><option value="L"' + (s.jenisKelamin === 'L' ? ' selected' : '') + '>L</option><option value="P"' + (s.jenisKelamin === 'P' ? ' selected' : '') + '>P</option></select></div>',
+    '      <div class="field"><label>NISN</label><input class="input" name="nisn" value="', esc(s.nisn), '"></div>',
+    '      <div class="field"><label>NIK</label><input class="input" name="nik" value="', esc(s.nik), '"></div>',
+    '      <div class="field"><label>Tempat Lahir</label><input class="input" name="tempatLahir" value="', esc(s.tempatLahir), '"></div>',
+    '      <div class="field"><label>Tanggal Lahir (YYYY-MM-DD)</label><input class="input" name="tanggalLahir" value="', esc(s.tanggalLahir), '" placeholder="2013-05-10"></div>',
+    '      <div class="field"><label>Nama Ibu Kandung</label><input class="input" name="namaIbuKandung" value="', esc(s.namaIbuKandung), '"></div>',
+    '      <div class="field"><label>Nama Ayah</label><input class="input" name="namaAyah" value="', esc(s.namaAyah), '"></div>',
+    '      <div class="field"><label>No. HP / WhatsApp Ortu (untuk Kirim PDF)</label><input class="input" name="noHpOrtu" value="', esc(s.noHpOrtu || ''), '" placeholder="0812xxxxxxxx"></div>',
+    '      <div class="field"><label>Nominal (Rp)</label><input class="input" name="nominal" type="number" value="', esc(s.nominal), '"></div>',
+    '      <div class="field"><label>No. Rekening</label><input class="input" name="noRekening" value="', esc(s.noRekening), '"></div>',
+    '      <div class="field"><label>Virtual Account</label><input class="input" name="virtualAcc" value="', esc(s.virtualAcc), '"></div>',
+    '      <div class="field"><label>Tahap ID</label><input class="input" name="tahapId" value="', esc(s.tahapId), '"></div>',
+    '      <div class="field"><label>Nomor SK</label><input class="input" name="nomorSk" value="', esc(s.nomorSk), '"></div>',
+    '      <div class="field"><label>Tanggal SK</label><input class="input" name="tanggalSk" value="', esc(s.tanggalSk), '"></div>',
+    '      <div class="field"><label>Status Pencairan</label><select class="input" name="statusCair"><option value="Belum Cair"' + (!/sudah/i.test(s.statusCair) ? ' selected' : '') + '>Belum Cair</option><option value="Sudah Cair"' + (/sudah/i.test(s.statusCair) ? ' selected' : '') + '>Sudah Cair</option></select></div>',
+    '      <div class="field"><label>Status Berkas Fisik (Rangkap 2)</label><select class="input" name="statusBerkasFisik"><option value="Belum Setor"' + (s.statusBerkasFisik === 'Belum Setor' ? ' selected' : '') + '>Belum Setor</option><option value="Sudah Setor"' + (s.statusBerkasFisik === 'Sudah Setor' ? ' selected' : '') + '>Sudah Setor</option></select></div>',
+    '      <div class="field"><label>Diserahkan Ke Petugas</label><select class="input" name="penerimaBerkasFisik"><option value="">- Pilih -</option><option value="Pak Ilyas"' + (s.penerimaBerkasFisik === 'Pak Ilyas' ? ' selected' : '') + '>Pak Ilyas</option><option value="Bu Auliya"' + (s.penerimaBerkasFisik === 'Bu Auliya' ? ' selected' : '') + '>Bu Auliya</option><option value="Bu Rika"' + (s.penerimaBerkasFisik === 'Bu Rika' ? ' selected' : '') + '>Bu Rika Drastistiyantika</option></select></div>',
+    '    </div>',
+    '    <div class="field" style="margin-top:0.65rem;"><label>Keterangan Pencairan / Aktivasi</label><input class="input" name="keteranganPencairan" value="', esc(s.keteranganPencairan), '"></div>',
+    '  </form>',
+    '  <div class="modal-footer">',
+    '    <button class="btn" id="m-cancel">Batal</button>',
+    '    <button class="btn btn-emerald" type="submit" form="form-student-crud">', isEdit ? 'Simpan Perubahan' : 'Simpan Siswa', '</button>',
+    '  </div>',
+    '</div>'
+  ].join(''));
+
+  document.getElementById('m-close').addEventListener('click', closeModal);
+  document.getElementById('m-cancel').addEventListener('click', closeModal);
+  document.getElementById('form-student-crud').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const obj = Object.fromEntries(new FormData(e.target).entries());
+    if (isEdit) {
+      obj.id = existing.id;
+      obj.pesertaDidikId = existing.pesertaDidikId;
+    } else {
+      obj.id = `manual-${Date.now()}`;
+      obj.pesertaDidikId = obj.id;
+    }
+    await saveStudent(obj);
+    closeModal();
+    showToast(isEdit ? `Data ${obj.namaPd} diperbarui.` : 'Siswa baru berhasil ditambahkan.');
+    renderSiswaView();
+  });
+}
+
+// =========================================================================
+// STUDENT MODAL EDITOR (DANA + 4 FOTO LAPORAN + BERKAS 1 HALAMAN)
+// =========================================================================
+
+function openStudentEditorModal(studentId, activeSubTab = 'dana') {
+  const cache = getCache();
+  const student = cache.penerima.find((s) => s.id === studentId);
+  if (!student) return;
+
+  const workingUsage = JSON.parse(JSON.stringify(cache.penggunaanMap.get(studentId) || createDefaultUsage(student)));
+  const workingBerkas = JSON.parse(JSON.stringify(cache.berkasMap.get(studentId) || createDefaultBerkas(studentId)));
+  let subTab = activeSubTab;
+
+  const renderModalContent = () => {
+    const val = validatePenggunaanDana(workingUsage, workingBerkas, student);
+
+    const validationBanner =
+      val.errors.length || val.warnings.length
+        ? [
+            '<div class="alert ', val.errors.length ? 'alert-danger' : 'alert-warn', '">',
+            '  <strong>Pemeriksaan Anti-Temuan Monev:</strong>',
+            '  <ul style="margin:4px 0 0 18px;">',
+            ...val.errors.map((e) => '<li>' + esc(e) + '</li>'),
+            ...val.warnings.map((w) => '<li>' + esc(w) + '</li>'),
+            '  </ul>',
+            '</div>'
+          ].join('')
+        : '<div class="alert alert-ok">Penggunaan dana dan kelengkapan sesuai pedoman Persesjen No. 10/2025 &amp; bebas temuan Monev.</div>';
+
+    let bodyHtml = '';
+    if (subTab === 'dana') {
+      const itemsRows = (workingUsage.items || [])
+        .map(
+          (it, idx) =>
+            '<tr>' +
+            '<td class="ta-center">' + (idx + 2) + '</td>' +
+            '<td><input class="input" data-item-idx="' + idx + '" data-item-field="tanggal" placeholder="tgl/bln/2026" value="' + esc(it.tanggal) + '"></td>' +
+            '<td><input class="input" data-item-idx="' + idx + '" data-item-field="uraian" value="' + esc(it.uraian) + '"></td>' +
+            '<td><input class="input" type="number" min="0" step="1000" data-item-idx="' + idx + '" data-item-field="jumlah" value="' + esc(it.jumlah) + '"></td>' +
+            '<td class="ta-center"><label><input type="checkbox" data-item-idx="' + idx + '" data-item-field="adaNota"' + (it.adaNota !== false ? ' checked' : '') + '> Nota</label></td>' +
+            '<td><button type="button" class="btn btn-sm btn-danger" data-del-item="' + idx + '">Hapus</button></td>' +
+            '</tr>'
+        )
+        .join('');
+
+      bodyHtml = [
+        validationBanner,
+        '<div class="field-grid" style="margin-bottom:0.85rem;">',
+        '  <div class="field"><label>Kode Laporan (Otomatis)</label><input class="input" value="', esc(workingUsage.kodeLaporan), '" readonly></div>',
+        '  <div class="field"><label>Nominal Cair PIP (Rp)</label><input class="input" id="u-cair" type="number" value="', esc(workingUsage.nominalCair), '"></div>',
+        '  <div class="field"><label>Tanggal Pencairan Aktual</label><input class="input" id="u-tgl-cair" placeholder="mis. 10 Des 2026" value="', esc(workingUsage.tanggalCairAktual), '"></div>',
+        '  <div class="field"><label>Uang Saku Harian (Maks Rp 200.000)</label><input class="input" id="u-saku" type="number" min="0" step="5000" value="', esc(workingUsage.uangSaku), '"></div>',
+        '  <div class="field"><label>Nama Wali Penandatangan</label><input class="input" id="u-wali" value="', esc(workingUsage.namaWaliPenandatangan), '"></div>',
+        '  <div class="field"><label>Tanggal Laporan</label><input class="input" id="u-tgl-lap" value="', esc(workingUsage.tanggalLaporan), '"></div>',
+        '  <div class="field"><label>Status Struk Bank (Untuk Pernyataan)</label><select class="input" id="u-struk"><option value="Ada"' + (workingUsage.statusStruk === 'Ada' ? ' selected' : '') + '>Ada</option><option value="Tidak Ada / Hilang"' + (workingUsage.statusStruk !== 'Ada' ? ' selected' : '') + '>Tidak Ada / Hilang</option></select></div>',
+        '  <div class="field"><label>No. HP Wali Murid</label><input class="input" id="u-hp" value="', esc(workingUsage.noHpWali), '"></div>',
+        '</div>',
+        '<div class="card-title">Rincian Pembelian Kebutuhan Sekolah <button type="button" class="btn btn-sm btn-emerald" id="btn-add-item">+ Tambah Baris Belanja</button></div>',
+        '<div class="table-wrap">',
+        '  <table class="data-table">',
+        '    <thead><tr><th>No</th><th>Tanggal</th><th>Uraian Pengeluaran</th><th>Jumlah (Rp)</th><th>Bukti</th><th>Aksi</th></tr></thead>',
+        '    <tbody>',
+        '      <tr style="background:#f8fafc;"><td class="ta-center">1</td><td>' + esc(workingUsage.tanggalCairAktual || '-') + '</td><td>Uang saku Harian (maksimal Rp 200.000,00)</td><td class="fw-bold">' + formatRupiah(workingUsage.uangSaku) + '</td><td class="ta-center">-</td><td>Bawaan</td></tr>',
+        itemsRows,
+        '    </tbody>',
+        '  </table>',
+        '</div>',
+        '<div class="stats-grid" style="margin-top:0.85rem;">',
+        '  <div class="stat-card"><div class="stat-label">Total Pengeluaran</div><div class="stat-val">' + formatRupiah(val.totals.totalPengeluaran) + '</div></div>',
+        '  <div class="stat-card"><div class="stat-label">Sisa Saldo</div><div class="stat-val">' + formatRupiah(val.totals.sisaSaldo) + '</div></div>',
+        '</div>'
+      ].join('');
+    } else if (subTab === 'foto') {
+      const slots = [
+        { key: 'fotoPegangUang', title: '1. Foto Ananda Pegang Uang + ATM/Tabungan' },
+        { key: 'fotoStruk', title: '2. Foto Struk / Bukti Penarikan' },
+        { key: 'fotoNota', title: '3. Foto Nota Pembelian' },
+        { key: 'fotoBarang', title: '4. Foto Barang yang Dibeli' }
+      ];
+      bodyHtml = [
+        '<div class="alert alert-info">Unggah foto dari galeri atau langsung jepret dengan kamera HP. Foto otomatis dikompresi ringan dan menempel rapi pada Form Laporan.</div>',
+        '<div class="upload-grid">',
+        slots
+          .map((sl) => {
+            const img = workingBerkas[sl.key];
+            return (
+              '<div class="upload-card">' +
+              '  <div class="upload-card-title">' + esc(sl.title) + '</div>' +
+              '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="preview">' : '<span>Belum ada foto</span>') + '</div>' +
+              '  <div class="btn-row">' +
+              '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Pilih / Kamera<input type="file" accept="image/*" capture="environment" class="hidden" data-upload-slot="' + sl.key + '"></label>' +
+              (img ? '<button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
+              '  </div>' +
+              '</div>'
+            );
+          })
+          .join(''),
+        '</div>'
+      ].join('');
+    } else {
+      const slots = [
+        { key: 'ktpBapak', title: '1A. Fotokopi KTP Bapak (Atas)' },
+        { key: 'ktpIbu', title: '1B. Fotokopi KTP Ibu (Bawah)' },
+        { key: 'kartuKeluarga', title: '2. Fotokopi Kartu Keluarga (KK)' },
+        { key: 'aktaLahir', title: '3. Fotokopi Akta Lahir Siswa' }
+      ];
+      bodyHtml = [
+        '<div class="alert alert-info">',
+        '  <strong>Mode Berkas Melekat di Bawah Form:</strong> ',
+        '  Pilih apakah KTP Bapak &amp; Ibu (atas-bawah), KK, dan Akta Lahir disatukan menjadi <strong>1 Halaman</strong> atau dipisah per halaman.',
+        '</div>',
+        '<div class="field" style="max-width:420px; margin-bottom:0.85rem;">',
+        '  <label>Tata Letak Berkas Pendukung Saat Cetak</label>',
+        '  <select class="input" id="b-mode">',
+        '    <option value="satuhalaman"' + (workingBerkas.modeBerkas !== 'terpisah' ? ' selected' : '') + '>1 Halaman Gabung (KTP Atas-Bawah + KK + Akta dalam 1 lembar)</option>',
+        '    <option value="terpisah"' + (workingBerkas.modeBerkas === 'terpisah' ? ' selected' : '') + '>Terpisah (KTP, KK, &amp; Akta masing-masing halaman besar)</option>',
+        '  </select>',
+        '</div>',
+        '<div class="upload-grid">',
+        slots
+          .map((sl) => {
+            const img = workingBerkas[sl.key];
+            return (
+              '<div class="upload-card">' +
+              '  <div class="upload-card-title">' + esc(sl.title) + '</div>' +
+              '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="berkas">' : '<span>Belum diunggah</span>') + '</div>' +
+              '  <div class="btn-row">' +
+              '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Pilih / Scan<input type="file" accept="image/*" class="hidden" data-upload-slot="' + sl.key + '"></label>' +
+              (img ? '<button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
+              '  </div>' +
+              '</div>'
+            );
+          })
+          .join(''),
+        '</div>'
+      ].join('');
+    }
+
+    openModal([
+      '<div class="modal-card">',
+      '  <div class="modal-header">',
+      '    <div><h2>No. ', esc(student.noUrut), ' &mdash; ', esc(student.namaPd), '</h2><small>', esc(student.rombel), ' &bull; Rek: ', esc(student.noRekening), ' &bull; Nominal: ', formatRupiah(student.nominal), '</small></div>',
+      '    <button class="btn btn-sm" id="ed-close">Tutup</button>',
+      '  </div>',
+      '  <div class="modal-tabs">',
+      '    <button class="modal-tab', subTab === 'dana' ? ' active' : '', '" data-sub="dana">1. Penggunaan Dana</button>',
+      '    <button class="modal-tab', subTab === 'foto' ? ' active' : '', '" data-sub="foto">2. Foto Laporan (4 Slot)</button>',
+      '    <button class="modal-tab', subTab === 'berkas' ? ' active' : '', '" data-sub="berkas">3. Berkas Pendukung (KTP, KK, Akta)</button>',
+      '  </div>',
+      '  <div class="modal-body">', bodyHtml, '</div>',
+      '  <div class="modal-footer">',
+      '    <div class="btn-row">',
+      '      <button class="btn btn-sm" id="ed-share-pkg" title="Ekspor data & foto 1 siswa ini untuk dikirim ke PC pencetak">Kirim Paket (.json)</button>',
+      '      <button class="btn btn-sm" id="ed-copy-portal-link" title="Salin tautan khusus Portal Lapor Siswa (NISN otomatis terisi)">Salin Link Lapor</button>',
+      '      <button class="btn btn-sm btn-emerald" id="ed-send-wa-pdf">Kirim PDF ke Ortu (WA)</button>',
+      '      <button class="btn btn-sm btn-blue" id="ed-print-now">Simpan &amp; Pratinjau Cetak</button>',
+      '    </div>',
+      '    <div class="btn-row">',
+      '      <button class="btn" id="ed-cancel">Batal</button>',
+      '      <button class="btn btn-emerald" id="ed-save">Simpan Perubahan</button>',
+      '    </div>',
+      '  </div>',
+      '</div>'
+    ].join(''));
+
+    document.getElementById('ed-close').addEventListener('click', closeModal);
+    document.getElementById('ed-cancel').addEventListener('click', closeModal);
+
+    modalRoot.querySelectorAll('[data-sub]').forEach((b) => {
+      b.addEventListener('click', () => {
+        subTab = b.dataset.sub;
+        renderModalContent();
+      });
+    });
+
+    if (subTab === 'dana') {
+      document.getElementById('u-cair').addEventListener('change', (e) => {
+        workingUsage.nominalCair = Number(e.target.value) || 0;
+        renderModalContent();
+      });
+      document.getElementById('u-tgl-cair').addEventListener('input', (e) => {
+        workingUsage.tanggalCairAktual = e.target.value;
+      });
+      document.getElementById('u-saku').addEventListener('change', (e) => {
+        workingUsage.uangSaku = Number(e.target.value) || 0;
+        renderModalContent();
+      });
+      document.getElementById('u-wali').addEventListener('input', (e) => {
+        workingUsage.namaWaliPenandatangan = e.target.value;
+      });
+      document.getElementById('u-tgl-lap').addEventListener('input', (e) => {
+        workingUsage.tanggalLaporan = e.target.value;
+      });
+      document.getElementById('u-struk').addEventListener('change', (e) => {
+        workingUsage.statusStruk = e.target.value;
+      });
+      document.getElementById('u-hp').addEventListener('input', (e) => {
+        workingUsage.noHpWali = e.target.value;
+      });
+      document.getElementById('btn-add-item').addEventListener('click', () => {
+        workingUsage.items.push({ id: `it-${Date.now()}`, tanggal: '', uraian: '', jumlah: 0, adaNota: true });
+        renderModalContent();
+      });
+      modalRoot.querySelectorAll('[data-item-idx]').forEach((inp) => {
+        const idx = Number(inp.dataset.itemIdx);
+        const field = inp.dataset.itemField;
+        const evName = inp.type === 'checkbox' || inp.type === 'number' ? 'change' : 'input';
+        inp.addEventListener(evName, (e) => {
+          if (field === 'adaNota') workingUsage.items[idx].adaNota = e.target.checked;
+          else if (field === 'jumlah') workingUsage.items[idx].jumlah = Number(e.target.value) || 0;
+          else workingUsage.items[idx][field] = e.target.value;
+          if (field === 'jumlah' || field === 'adaNota') renderModalContent();
+        });
+      });
+      modalRoot.querySelectorAll('[data-del-item]').forEach((b) => {
+        b.addEventListener('click', () => {
+          workingUsage.items.splice(Number(b.dataset.delItem), 1);
+          renderModalContent();
+        });
+      });
+    } else {
+      const modeSel = document.getElementById('b-mode');
+      if (modeSel) {
+        modeSel.addEventListener('change', (e) => {
+          workingBerkas.modeBerkas = e.target.value;
+        });
+      }
+      modalRoot.querySelectorAll('[data-upload-slot]').forEach((inp) => {
+        inp.addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            const compressed = await compressImageFile(file, 1400, 0.82);
+            workingBerkas[inp.dataset.uploadSlot] = compressed;
+            renderModalContent();
+            showToast('Foto berhasil dikompresi & ditempel ke slot.');
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      });
+      modalRoot.querySelectorAll('[data-rotate-slot]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const slot = b.dataset.rotateSlot;
+          if (!workingBerkas[slot]) return;
+          workingBerkas[slot] = await rotateDataUrl(workingBerkas[slot], 90);
+          renderModalContent();
+        });
+      });
+      modalRoot.querySelectorAll('[data-clear-slot]').forEach((b) => {
+        b.addEventListener('click', () => {
+          workingBerkas[b.dataset.clearSlot] = '';
+          renderModalContent();
+        });
+      });
+    }
+
+    const doSave = async () => {
+      if (workingUsage.noHpWali && workingUsage.noHpWali !== student.noHpOrtu) {
+        student.noHpOrtu = workingUsage.noHpWali;
+        await saveStudent({ id: student.id, noHpOrtu: workingUsage.noHpWali });
+      }
+      await saveUsage(workingUsage);
+      await saveBerkas(workingBerkas);
+    };
+
+    document.getElementById('ed-save').addEventListener('click', async () => {
+      await doSave();
+      closeModal();
+      showToast(`Data & berkas ${student.namaPd} tersimpan.`);
+      renderCurrentView();
+    });
+
+    document.getElementById('ed-send-wa-pdf').addEventListener('click', async () => {
+      await doSave();
+      handleSendPdfToParent(student, false);
+    });
+
+    document.getElementById('ed-print-now').addEventListener('click', async () => {
+      await doSave();
+      closeModal();
+      openInPrintCenter('form_dana_berkas', { studentId: student.id });
+    });
+
+    document.getElementById('ed-share-pkg').addEventListener('click', async () => {
+      await doSave();
+      const pkg = buildStudentPackageJson(student.id);
+      downloadJsonFile(pkg, `Paket-PIP-${student.noUrut}-${student.namaPd.replace(/\s+/g, '_')}.json`);
+      showToast('Paket 1 siswa (.json) diunduh. Kirim ke PC pencetak lalu Impor di menu Sync.');
+    });
+
+    document.getElementById('ed-copy-portal-link').addEventListener('click', async () => {
+      const url = buildStudentPortalUrl(student.nisn || '');
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast(`Link Portal Siswa untuk ${student.namaPd} disalin! Kirim ke WA bersama info Tanggal Lahir.`);
+      } catch {
+        window.prompt('Salin tautan Portal Lapor Siswa berikut:', url);
+      }
+    });
+  };
+
+  renderModalContent();
+}
+
+// =========================================================================
+// TAB: PUSAT CETAK & EKSPOR PRESISI A4 / F4
+// =========================================================================
+
+function getSelectedPrintTargets() {
+  const cache = getCache();
+  const cfg = state.printConfig;
+  const meta = getDocMeta(cfg.jenis);
+
+  let students = [];
+  if (meta.scope === 'student' || meta.scope === 'global') {
+    if (cfg.targetMode === 'all' && meta.scope === 'student') {
+      students = cache.penerima;
+    } else if (cfg.targetMode === 'filtered' && meta.scope === 'student') {
+      students = cache.penerima.filter((s) => {
+        if (cfg.filterRombel !== 'ALL' && s.rombel !== cfg.filterRombel) return false;
+        if (cfg.filterTahap !== 'ALL' && s.tahapId !== cfg.filterTahap) return false;
+        return true;
+      });
+    } else if (meta.scope === 'global') {
+      students = cache.penerima;
+    } else {
+      const found = cache.penerima.find((s) => s.id === cfg.selectedStudentId) || cache.penerima[0];
+      if (found) students = [found];
+    }
+  }
+
+  let nominasiList = [];
+  if (cfg.jenis === 'sk_nominasi_aktivasi') {
+    if (cfg.targetMode === 'all') nominasiList = cache.nominasi;
+    else {
+      const foundNom = cache.nominasi.find((n) => n.id === cfg.selectedNomId) || cache.nominasi[0];
+      if (foundNom) nominasiList = [foundNom];
+    }
+  } else {
+    nominasiList = cache.nominasi;
+  }
+
+  const waliItem = cache.waliList.find((w) => w.id === cfg.selectedWaliId) || cache.waliList[0] || null;
+  return { students, nominasiList, waliItem, meta };
+}
+
+function renderCetakView() {
+  const cache = getCache();
+  const cfg = state.printConfig;
+  const meta = getDocMeta(cfg.jenis);
+  const rombels = Array.from(new Set(cache.penerima.map((s) => s.rombel).filter(Boolean))).sort();
+  const tahaps = Array.from(new Set(cache.penerima.map((s) => s.tahapId).filter(Boolean))).sort();
+
+  const isRecommendedMatch = cfg.paper === meta.recPaper && cfg.orientation === meta.recOrient;
+
+  let targetControls = '';
+  if (meta.scope === 'student') {
+    targetControls = [
+      '<div class="field">',
+      '  <label>Cakupan Siswa</label>',
+      '  <select class="input" id="pc-target-mode">',
+      '    <option value="single"' + (cfg.targetMode === 'single' ? ' selected' : '') + '>1 Siswa Tertentu (Cepat &amp; Presisi)</option>',
+      '    <option value="filtered"' + (cfg.targetMode === 'filtered' ? ' selected' : '') + '>Filter Per Rombel / Tahap</option>',
+      '    <option value="all"' + (cfg.targetMode === 'all' ? ' selected' : '') + '>Semua ' + cache.penerima.length + ' Siswa (Batch Massal)</option>',
+      '  </select>',
+      '</div>',
+      cfg.targetMode === 'single'
+        ? '<div class="field"><label>Pilih Siswa</label><select class="input" id="pc-student">' +
+          cache.penerima
+            .map((s) => '<option value="' + esc(s.id) + '"' + (cfg.selectedStudentId === s.id ? ' selected' : '') + '>' + esc(s.noUrut) + '. ' + esc(s.namaPd) + ' (' + esc(s.rombel) + ')</option>')
+            .join('') +
+          '</select></div>'
+        : cfg.targetMode === 'filtered'
+        ? '<div class="field-grid">' +
+          '<div class="field"><label>Filter Rombel</label><select class="input" id="pc-rombel"><option value="ALL">Semua</option>' +
+          rombels.map((r) => '<option value="' + esc(r) + '"' + (cfg.filterRombel === r ? ' selected' : '') + '>' + esc(r) + '</option>').join('') +
+          '</select></div>' +
+          '<div class="field"><label>Filter Tahap</label><select class="input" id="pc-tahap"><option value="ALL">Semua</option>' +
+          tahaps.map((t) => '<option value="' + esc(t) + '"' + (cfg.filterTahap === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') +
+          '</select></div></div>'
+        : '<div class="alert alert-warn" style="margin:0;">Mode Batch Massal mencetak seluruh <strong>' + cache.penerima.length + ' siswa</strong> sekaligus.</div>'
+    ].join('');
+  } else if (meta.scope === 'nominasi') {
+    targetControls = [
+      '<div class="field"><label>Mode Cetak SK Nominasi</label><select class="input" id="pc-target-mode">',
+      '  <option value="single"' + (cfg.targetMode === 'single' ? ' selected' : '') + '>1 Siswa Nominasi</option>',
+      '  <option value="all"' + (cfg.targetMode === 'all' ? ' selected' : '') + '>Semua ' + cache.nominasi.length + ' Siswa Nominasi</option>',
+      '</select></div>',
+      cfg.targetMode === 'single'
+        ? '<div class="field"><label>Pilih Siswa Nominasi</label><select class="input" id="pc-nom">' +
+          cache.nominasi.map((n) => '<option value="' + esc(n.id) + '"' + (cfg.selectedNomId === n.id ? ' selected' : '') + '>' + esc(n.noUrut) + '. ' + esc(n.namaPd) + ' (' + esc(n.rombel) + ')</option>').join('') +
+          '</select></div>'
+        : ''
+    ].join('');
+  } else if (meta.scope === 'wali') {
+    targetControls = [
+      '<div class="field"><label>Pilih Surat Alih Wali</label><select class="input" id="pc-wali">',
+      cache.waliList.map((w) => '<option value="' + esc(w.id) + '"' + (cfg.selectedWaliId === w.id ? ' selected' : '') + '>' + esc(w.noUrut) + '. ' + esc(w.namaSiswa) + ' &rarr; ' + esc(w.waliNama) + '</option>').join(''),
+      '</select></div>'
+    ].join('');
+  }
+
+  const showSingleWaBtn = (meta.scope === 'student' || meta.scope === 'nominasi') && cfg.targetMode === 'single';
+  const showBatchZipBtn = meta.scope === 'student' || meta.scope === 'nominasi';
+
+  mainEl.innerHTML = [
+    '<div class="page-head no-print">',
+    '  <div><h1>Pusat Cetak Presisi A4 / F4 &amp; Ekspor Dokumen</h1><p>Atur ukuran kertas Portrait/Landscape, stempel digital, dan unduh PDF, Word (.docx), atau Excel (.xlsx).</p></div>',
+    '  <div class="btn-row">',
+    '    <button class="btn btn-primary" id="act-print">Cetak / Print Presisi</button>',
+    '    <button class="btn btn-emerald" id="act-pdf">Unduh PDF</button>',
+    showSingleWaBtn ? '    <button class="btn btn-emerald" id="act-send-wa">Kirim PDF ke Ortu (WA)</button>' : '',
+    showBatchZipBtn ? '    <button class="btn" id="act-zip-pdf">Unduh ZIP PDF Per Anak</button>' : '',
+    '    <button class="btn btn-blue" id="act-docx">Unduh Word (.docx)</button>',
+    '    <button class="btn" id="act-xlsx">Unduh Excel (.xlsx)</button>',
+    '  </div>',
+    '</div>',
+
+    '<div class="print-workspace">',
+    '  <aside class="card print-sidebar no-print">',
+    '    <div class="card-title">Pengaturan Dokumen &amp; Kertas</div>',
+    '    <div style="display:flex; flex-direction:column; gap:0.72rem;">',
+    '      <div class="field"><label>Jenis Dokumen</label><select class="input" id="pc-jenis">',
+    DOC_CATALOG.map((d) => '<option value="' + esc(d.id) + '"' + (cfg.jenis === d.id ? ' selected' : '') + '>' + esc(d.title) + '</option>').join(''),
+    '      </select></div>',
+    '      <div class="alert ', isRecommendedMatch ? 'alert-ok' : 'alert-warn', '" style="margin:0; font-size:0.8rem;">',
+    '        <strong>Saran Kertas: ', esc(meta.recPaper), ' ', meta.recOrient === 'landscape' ? 'Landscape' : 'Portrait', '</strong><br>',
+    '        <span>', esc(meta.recReason), '</span>',
+    isRecommendedMatch ? '' : '<div style="margin-top:6px;"><button type="button" class="btn btn-sm btn-emerald" id="btn-apply-rec">Terapkan Saran Ini</button></div>',
+    '      </div>',
+    targetControls,
+    '      <div class="field-grid">',
+    '        <div class="field"><label>Ukuran Kertas</label><select class="input" id="pc-paper">',
+    '          <option value="A4"' + (cfg.paper === 'A4' ? ' selected' : '') + '>A4 (210 &times; 297 mm)</option>',
+    '          <option value="F4"' + (cfg.paper === 'F4' ? ' selected' : '') + '>F4 / Folio (215 &times; 330 mm)</option>',
+    '        </select></div>',
+    '        <div class="field"><label>Orientasi</label><select class="input" id="pc-orient">',
+    '          <option value="portrait"' + (cfg.orientation === 'portrait' ? ' selected' : '') + '>Portrait (Tegak)</option>',
+    '          <option value="landscape"' + (cfg.orientation === 'landscape' ? ' selected' : '') + '>Landscape (Mendatar)</option>',
+    '        </select></div>',
+    '      </div>',
+    '      <div class="field"><label>Skala Cetak Halus (<span id="lbl-scale">', cfg.scale, '%</span>)</label><input type="range" id="pc-scale" min="85" max="105" value="', cfg.scale, '"></div>',
+    '      <div class="field"><label>Berkas Pendukung (KTP, KK, Akta)</label><select class="input" id="pc-mode-berkas">',
+    '        <option value="satuhalaman"' + (cfg.modeBerkas === 'satuhalaman' ? ' selected' : '') + '>1 Halaman Gabung (KTP Atas-Bawah + KK + Akta)</option>',
+    '        <option value="terpisah"' + (cfg.modeBerkas === 'terpisah' ? ' selected' : '') + '>Terpisah Per Halaman</option>',
+    '      </select></div>',
+    '      <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; font-weight:600;"><input type="checkbox" id="pc-stamp"', cfg.includeStamp ? ' checked' : '', '> Tempel Stempel &amp; TTD Digital Kepala Sekolah</label>',
+    cfg.jenis === 'paket_lengkap'
+      ? '<label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; font-weight:600;"><input type="checkbox" id="pc-inc-sk"' + (cfg.includeSk ? ' checked' : '') + '> Sertakan Surat Keterangan di Halaman 1</label>'
+      : '',
+    '      <div id="export-progress" class="alert alert-info hidden" style="margin:0;"></div>',
+    '    </div>',
+    '  </aside>',
+
+    '  <div class="paper-stage-wrap">',
+    '    <div id="print-preview-stage"></div>',
+    '  </div>',
+    '</div>'
+  ].join('');
+
+  const updateStage = () => {
+    const { students, nominasiList, waliItem } = getSelectedPrintTargets();
+    const stage = document.getElementById('print-preview-stage');
+    stage.innerHTML = renderDocumentPreviewHtml({
+      jenis: cfg.jenis,
+      students,
+      nominasiList,
+      waliItem,
+      profil: cache.profil,
+      penggunaanMap: cache.penggunaanMap,
+      berkasMap: cache.berkasMap,
+      options: {
+        paper: cfg.paper,
+        orientation: cfg.orientation,
+        scale: cfg.scale,
+        modeBerkas: cfg.modeBerkas,
+        includeStamp: cfg.includeStamp,
+        includeSk: cfg.includeSk
+      }
+    });
+  };
+
+  updateStage();
+
+  document.getElementById('pc-jenis').addEventListener('change', (e) => {
+    const newJenis = e.target.value;
+    const newMeta = getDocMeta(newJenis);
+    cfg.jenis = newJenis;
+    cfg.paper = newMeta.recPaper;
+    cfg.orientation = newMeta.recOrient;
+    renderCetakView();
+  });
+
+  const btnRec = document.getElementById('btn-apply-rec');
+  if (btnRec) {
+    btnRec.addEventListener('click', () => {
+      cfg.paper = meta.recPaper;
+      cfg.orientation = meta.recOrient;
+      renderCetakView();
+    });
+  }
+
+  const tModeEl = document.getElementById('pc-target-mode');
+  if (tModeEl) tModeEl.addEventListener('change', (e) => { cfg.targetMode = e.target.value; renderCetakView(); });
+
+  const stuEl = document.getElementById('pc-student');
+  if (stuEl) stuEl.addEventListener('change', (e) => { cfg.selectedStudentId = e.target.value; updateStage(); });
+
+  const romEl = document.getElementById('pc-rombel');
+  if (romEl) romEl.addEventListener('change', (e) => { cfg.filterRombel = e.target.value; updateStage(); });
+
+  const thpEl = document.getElementById('pc-tahap');
+  if (thpEl) thpEl.addEventListener('change', (e) => { cfg.filterTahap = e.target.value; updateStage(); });
+
+  const nomEl = document.getElementById('pc-nom');
+  if (nomEl) nomEl.addEventListener('change', (e) => { cfg.selectedNomId = e.target.value; updateStage(); });
+
+  const walEl = document.getElementById('pc-wali');
+  if (walEl) walEl.addEventListener('change', (e) => { cfg.selectedWaliId = e.target.value; updateStage(); });
+
+  document.getElementById('pc-paper').addEventListener('change', (e) => { cfg.paper = e.target.value; renderCetakView(); });
+  document.getElementById('pc-orient').addEventListener('change', (e) => { cfg.orientation = e.target.value; renderCetakView(); });
+  document.getElementById('pc-scale').addEventListener('input', (e) => {
+    cfg.scale = Number(e.target.value);
+    document.getElementById('lbl-scale').textContent = `${cfg.scale}%`;
+    updateStage();
+  });
+  document.getElementById('pc-mode-berkas').addEventListener('change', (e) => { cfg.modeBerkas = e.target.value; updateStage(); });
+  document.getElementById('pc-stamp').addEventListener('change', (e) => { cfg.includeStamp = e.target.checked; updateStage(); });
+  const incSkEl = document.getElementById('pc-inc-sk');
+  if (incSkEl) incSkEl.addEventListener('change', (e) => { cfg.includeSk = e.target.checked; updateStage(); });
+
+  // Actions
+  document.getElementById('act-print').addEventListener('click', () => {
+    logDocumentExport(cfg.jenis, cfg.targetMode === 'single' ? cfg.selectedStudentId : 'BATCH', cfg.paper, cfg.orientation);
+    triggerBrowserPrint(cfg.paper, cfg.orientation);
+  });
+
+  document.getElementById('act-xlsx').addEventListener('click', handleExportExcel);
+
+  document.getElementById('act-pdf').addEventListener('click', async () => {
+    if (state.isExporting) return;
+    const prog = document.getElementById('export-progress');
+    state.isExporting = true;
+    prog.classList.remove('hidden');
+    prog.textContent = 'Menyiapkan dokumen PDF...';
+    try {
+      const stage = document.getElementById('print-preview-stage');
+      const count = await exportToPdfDirect({
+        stageEl: stage,
+        paper: cfg.paper,
+        orientation: cfg.orientation,
+        filename: `PIP-${cfg.jenis}-${cfg.paper}-${cfg.orientation}.pdf`,
+        onProgress: (cur, tot) => {
+          prog.textContent = `Merender halaman PDF ${cur} dari ${tot}...`;
+        }
+      });
+      await logDocumentExport(cfg.jenis, cfg.targetMode, cfg.paper, cfg.orientation);
+      showToast(`PDF (${count} halaman) berhasil diunduh.`);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      state.isExporting = false;
+      prog.classList.add('hidden');
+    }
+  });
+
+  const btnSendWa = document.getElementById('act-send-wa');
+  if (btnSendWa) {
+    btnSendWa.addEventListener('click', () => {
+      const { students, nominasiList } = getSelectedPrintTargets();
+      if (meta.scope === 'nominasi' && nominasiList[0]) {
+        handleSendPdfToParent(nominasiList[0], true);
+      } else if (students[0]) {
+        handleSendPdfToParent(students[0], false);
+      }
+    });
+  }
+
+  const btnZipPdf = document.getElementById('act-zip-pdf');
+  if (btnZipPdf) {
+    btnZipPdf.addEventListener('click', async () => {
+      if (state.isExporting) return;
+      const { students, nominasiList } = getSelectedPrintTargets();
+      const targetItems = meta.scope === 'nominasi' ? nominasiList : students;
+      if (!targetItems.length) return;
+      const prog = document.getElementById('export-progress');
+      state.isExporting = true;
+      prog.classList.remove('hidden');
+      try {
+        const count = await exportBatchPdfZip({
+          items: targetItems,
+          paper: cfg.paper,
+          orientation: cfg.orientation,
+          zipFilename: `PIP-${cfg.jenis}-Per-Anak-${cfg.paper}.zip`,
+          renderItemHtml: (item) =>
+            renderDocumentPreviewHtml({
+              jenis: cfg.jenis,
+              students: meta.scope === 'nominasi' ? [] : [item],
+              nominasiList: meta.scope === 'nominasi' ? [item] : [],
+              profil: cache.profil,
+              penggunaanMap: cache.penggunaanMap,
+              berkasMap: cache.berkasMap,
+              options: {
+                paper: cfg.paper,
+                orientation: cfg.orientation,
+                scale: cfg.scale,
+                modeBerkas: cfg.modeBerkas,
+                includeStamp: cfg.includeStamp,
+                includeSk: cfg.includeSk
+              }
+            }),
+          onProgress: (cur, tot, it) => {
+            prog.textContent = `Membuat PDF ZIP (${cur}/${tot}): ${it.namaPd}...`;
+          }
+        });
+        showToast(`ZIP berisi ${count} file PDF terpisah berhasil diunduh.`);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        state.isExporting = false;
+        prog.classList.add('hidden');
+      }
+    });
+  }
+
+  document.getElementById('act-docx').addEventListener('click', async () => {
+    if (state.isExporting) return;
+    const prog = document.getElementById('export-progress');
+    state.isExporting = true;
+    prog.classList.remove('hidden');
+    prog.textContent = 'Menyusun file Microsoft Word (.docx)...';
+    try {
+      const { students, nominasiList, waliItem } = getSelectedPrintTargets();
+      await exportToDocxNative({
+        jenis: cfg.jenis,
+        students,
+        nominasiList,
+        waliItem,
+        profil: cache.profil,
+        penggunaanMap: cache.penggunaanMap,
+        berkasMap: cache.berkasMap,
+        options: {
+          paper: cfg.paper,
+          orientation: cfg.orientation,
+          modeBerkas: cfg.modeBerkas,
+          includeStamp: cfg.includeStamp,
+          includeSk: cfg.includeSk
+        },
+        filename: `PIP-${cfg.jenis}-${cfg.paper}-${cfg.orientation}.docx`,
+        onProgress: (cur, tot) => {
+          prog.textContent = `Menyusun data Word ${cur} dari ${tot}...`;
+        }
+      });
+      await logDocumentExport(cfg.jenis, cfg.targetMode, cfg.paper, cfg.orientation);
+      showToast('File Word (.docx) berhasil diunduh dan siap diedit.');
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      state.isExporting = false;
+      prog.classList.add('hidden');
+    }
+  });
+}
+
+function handleExportExcel() {
+  const cache = getCache();
+  try {
+    exportToExcelXlsx({
+      profil: cache.profil,
+      penerima: cache.penerima,
+      nominasi: cache.nominasi,
+      penggunaanMap: cache.penggunaanMap,
+      waliList: cache.waliList,
+      filename: `Laporan-PIP-${cache.profil.nomenklatur.replace(/\s+/g, '-')}.xlsx`
+    });
+    showToast('File Excel (.xlsx) bersih beserta rumus saldo berhasil diunduh.');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// =========================================================================
+// TAB: SK NOMINASI
+// =========================================================================
+
+function renderNominasiView() {
+  const cache = getCache();
+  const res = queryNominasi(state.nomQuery);
+  const tahaps = Array.from(new Set(cache.nominasi.map((n) => n.tahapId).filter(Boolean))).sort();
+
+  const rowsHtml = res.items
+    .map(
+      (n) =>
+        '<tr>' +
+        '<td class="ta-center fw-bold">' + esc(n.noUrut) + '</td>' +
+        '<td><strong>' + esc(n.namaPd) + '</strong><span class="sub-meta">NISN: ' + esc(n.nisn) + ' &bull; Ibu: ' + esc(n.namaIbuKandung) + (n.noHpOrtu ? ' &bull; WA: ' + esc(n.noHpOrtu) : '') + '</span></td>' +
+        '<td>' + esc(n.rombel) + '<span class="sub-meta">Tahap ' + esc(n.tahapId) + '</span></td>' +
+        '<td class="fw-mono">' + esc(n.noRekening) + '<span class="sub-meta">VA: ' + esc(n.virtualAcc) + '</span></td>' +
+        '<td><strong>' + formatRupiah(n.nominal) + '</strong><span class="sub-meta">' + esc(n.nomorSk) + '</span></td>' +
+        '<td><span class="badge ' + (/sudah/i.test(n.statusAktivasi) ? 'badge-ok' : 'badge-warn') + '">' + esc(n.statusAktivasi) + '</span></td>' +
+        '<td><div class="btn-row">' +
+        '  <button class="btn btn-sm btn-primary" data-print-nom="' + esc(n.id) + '">Surat Aktivasi</button>' +
+        '  <button class="btn btn-sm btn-emerald" data-wa-nom="' + esc(n.id) + '">Kirim PDF WA</button>' +
+        '  <button class="btn btn-sm" data-edit-nom="' + esc(n.id) + '">Ubah</button>' +
+        '  <button class="btn btn-sm btn-danger" data-del-nom="' + esc(n.id) + '">Hapus</button>' +
+        '</div></td>' +
+        '</tr>'
+    )
+    .join('');
+
+  mainEl.innerHTML = [
+    '<div class="page-head">',
+    '  <div><h1>SK Nominasi &amp; Surat Keterangan Aktivasi Rekening SimPel PIP</h1><p>Kelola data nominasi, impor Excel/CSV, cetak surat aktivasi, atau kirim PDF langsung ke ortu.</p></div>',
+    '  <div class="btn-row">',
+    '    <button class="btn btn-emerald" id="btn-add-nom">+ Tambah Nominasi</button>',
+    '    <button class="btn btn-blue" id="btn-import-nom">Import Excel / CSV</button>',
+    '    <button class="btn" id="btn-cetak-nom-kolektif">Daftar Kolektif (Landscape)</button>',
+    '    <button class="btn btn-primary" id="btn-cetak-nom-batch">Cetak Semua Aktivasi</button>',
+    '  </div>',
+    '</div>',
+    '<div class="card">',
+    '  <div class="filter-bar">',
+    '    <input class="input" id="nom-search" type="search" placeholder="Cari siswa nominasi, NISN, Rekening..." value="', esc(state.nomQuery.search), '">',
+    '    <select class="input" id="nom-tahap"><option value="ALL">Semua Tahap</option>',
+    tahaps.map((t) => '<option value="' + esc(t) + '"' + (state.nomQuery.tahap === t ? ' selected' : '') + '>Tahap ' + esc(t) + '</option>').join(''),
+    '    </select>',
+    '  </div>',
+    '  <div class="table-wrap">',
+    '    <table class="data-table">',
+    '      <thead><tr><th>No</th><th>Nama Siswa</th><th>Rombel / Tahap</th><th>Rekening / VA</th><th>Nominal &amp; SK</th><th>Status</th><th>Aksi</th></tr></thead>',
+    '      <tbody>', rowsHtml || '<tr><td colspan="7" class="ta-center">Belum ada data SK Nominasi.</td></tr>', '</tbody>',
+    '    </table>',
+    '  </div>',
+    '</div>'
+  ].join('');
+
+  const nomSearch = document.getElementById('nom-search');
+  nomSearch.addEventListener('input', (e) => {
+    state.nomQuery.search = e.target.value;
+    renderNominasiView();
+    const el = document.getElementById('nom-search');
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  });
+  document.getElementById('nom-tahap').addEventListener('change', (e) => {
+    state.nomQuery.tahap = e.target.value;
+    renderNominasiView();
+  });
+  document.getElementById('btn-add-nom').addEventListener('click', () => openNominasiFormModal(null));
+  document.getElementById('btn-import-nom').addEventListener('click', () => openQuickImportModal('nominasi'));
+  document.getElementById('btn-cetak-nom-kolektif').addEventListener('click', () => openInPrintCenter('nominasi_kolektif'));
+  document.getElementById('btn-cetak-nom-batch').addEventListener('click', () => openInPrintCenter('sk_nominasi_aktivasi', { targetMode: 'all' }));
+  mainEl.querySelectorAll('[data-print-nom]').forEach((b) => {
+    b.addEventListener('click', () => openInPrintCenter('sk_nominasi_aktivasi', { nomId: b.dataset.printNom, targetMode: 'single' }));
+  });
+  mainEl.querySelectorAll('[data-wa-nom]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const nom = cache.nominasi.find((x) => x.id === b.dataset.waNom);
+      handleSendPdfToParent(nom, true);
+    });
+  });
+  mainEl.querySelectorAll('[data-edit-nom]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const nom = cache.nominasi.find((x) => x.id === b.dataset.editNom);
+      if (nom) openNominasiFormModal(nom);
+    });
+  });
+  mainEl.querySelectorAll('[data-del-nom]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const nom = cache.nominasi.find((x) => x.id === b.dataset.delNom);
+      if (!nom) return;
+      if (confirm(`Hapus siswa SK Nominasi "${nom.namaPd}"?`)) {
+        await deleteNominasi(nom.id);
+        showToast(`Data nominasi ${nom.namaPd} dihapus.`);
+        renderNominasiView();
+      }
+    });
+  });
+}
+
+function openNominasiFormModal(existing = null) {
+  const cache = getCache();
+  const isEdit = Boolean(existing);
+  const nextNo = existing ? existing.noUrut : cache.nominasi.reduce((m, n) => Math.max(m, n.noUrut || 0), 0) + 1;
+  const n = existing || {
+    noUrut: nextNo,
+    namaPd: '',
+    kelas: '7',
+    rombel: 'VII-A',
+    nisn: '',
+    nik: '',
+    jenisKelamin: 'L',
+    tempatLahir: 'MOJOKERTO',
+    tanggalLahir: '',
+    namaIbuKandung: '',
+    namaAyah: '',
+    nominal: 375000,
+    noRekening: '',
+    virtualAcc: '',
+    tahapId: '49',
+    nomorSk: '204/PLPP.1.2/BP/SK.NOM49/2025',
+    tanggalSk: '2025-11-12',
+    statusAktivasi: 'Belum Aktivasi',
+    keteranganPencairan: 'Bisa diaktivasi sesuai jadwal bank penyalur',
+    noHpOrtu: ''
+  };
+
+  openModal([
+    '<div class="modal-card" style="max-width:740px;">',
+    '  <div class="modal-header"><div><h2>', isEdit ? 'Ubah Data Siswa SK Nominasi' : 'Tambah Siswa SK Nominasi', '</h2><small>No. Urut: ', esc(n.noUrut), '</small></div><button class="btn btn-sm" id="nm-close">Tutup</button></div>',
+    '  <form id="form-nom-crud" class="modal-body">',
+    '    <div class="field-grid">',
+    '      <div class="field"><label>No. Urut</label><input class="input" name="noUrut" type="number" value="', esc(n.noUrut), '" required></div>',
+    '      <div class="field"><label>Nama Lengkap Siswa</label><input class="input" name="namaPd" value="', esc(n.namaPd), '" required></div>',
+    '      <div class="field"><label>Kelas</label><input class="input" name="kelas" value="', esc(n.kelas), '" required></div>',
+    '      <div class="field"><label>Rombel</label><input class="input" name="rombel" value="', esc(n.rombel), '" required></div>',
+    '      <div class="field"><label>NISN</label><input class="input" name="nisn" value="', esc(n.nisn), '"></div>',
+    '      <div class="field"><label>NIK</label><input class="input" name="nik" value="', esc(n.nik), '"></div>',
+    '      <div class="field"><label>Nama Ibu Kandung</label><input class="input" name="namaIbuKandung" value="', esc(n.namaIbuKandung), '"></div>',
+    '      <div class="field"><label>Nama Ayah</label><input class="input" name="namaAyah" value="', esc(n.namaAyah), '"></div>',
+    '      <div class="field"><label>No. HP / WhatsApp Ortu</label><input class="input" name="noHpOrtu" value="', esc(n.noHpOrtu || ''), '" placeholder="0812xxxxxxxx"></div>',
+    '      <div class="field"><label>Nominal (Rp)</label><input class="input" name="nominal" type="number" value="', esc(n.nominal), '"></div>',
+    '      <div class="field"><label>No. Rekening</label><input class="input" name="noRekening" value="', esc(n.noRekening), '"></div>',
+    '      <div class="field"><label>Virtual Account / PIP ID</label><input class="input" name="virtualAcc" value="', esc(n.virtualAcc), '"></div>',
+    '      <div class="field"><label>Tahap ID</label><input class="input" name="tahapId" value="', esc(n.tahapId), '"></div>',
+    '      <div class="field"><label>Nomor SK Nominasi</label><input class="input" name="nomorSk" value="', esc(n.nomorSk), '"></div>',
+    '      <div class="field"><label>Status Aktivasi</label><select class="input" name="statusAktivasi"><option value="Belum Aktivasi"' + (!/sudah/i.test(n.statusAktivasi) ? ' selected' : '') + '>Belum Aktivasi</option><option value="Sudah Aktivasi"' + (/sudah/i.test(n.statusAktivasi) ? ' selected' : '') + '>Sudah Aktivasi</option></select></div>',
+    '    </div>',
+    '    <div class="field" style="margin-top:0.65rem;"><label>Keterangan Batas Aktivasi</label><input class="input" name="keteranganPencairan" value="', esc(n.keteranganPencairan), '"></div>',
+    '  </form>',
+    '  <div class="modal-footer">',
+    '    <button class="btn" id="nm-cancel">Batal</button>',
+    '    <button class="btn btn-emerald" type="submit" form="form-nom-crud">', isEdit ? 'Simpan Perubahan' : 'Simpan Nominasi', '</button>',
+    '  </div>',
+    '</div>'
+  ].join(''));
+
+  document.getElementById('nm-close').addEventListener('click', closeModal);
+  document.getElementById('nm-cancel').addEventListener('click', closeModal);
+  document.getElementById('form-nom-crud').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const obj = Object.fromEntries(new FormData(e.target).entries());
+    if (isEdit) {
+      obj.id = existing.id;
+      obj.pesertaDidikId = existing.pesertaDidikId;
+    } else {
+      obj.id = `nom-manual-${Date.now()}`;
+      obj.pesertaDidikId = obj.id;
+    }
+    await saveNominasi(obj);
+    closeModal();
+    showToast(isEdit ? `Data nominasi ${obj.namaPd} diperbarui.` : 'Data nominasi baru ditambahkan.');
+    renderNominasiView();
+  });
+}
+
+// =========================================================================
+// TAB: REKAP NOTA & SALDO
+// =========================================================================
+
+function renderNotaView() {
+  const cache = getCache();
+  let sumCair = 0;
+  let sumPakai = 0;
+  let sumSaldo = 0;
+
+  const rowsHtml = cache.penerima
+    .map((s) => {
+      const u = cache.penggunaanMap.get(s.id) || createDefaultUsage(s);
+      const t = computeUsageTotals(u, s.nominal);
+      sumCair += t.cair;
+      sumPakai += t.totalPengeluaran;
+      sumSaldo += t.sisaSaldo;
+      return (
+        '<tr>' +
+        '<td class="ta-center fw-bold">' + esc(s.noUrut) + '</td>' +
+        '<td><strong>' + esc(s.namaPd) + '</strong><span class="sub-meta">' + esc(s.rombel) + ' &bull; Tahap ' + esc(s.tahapId) + '</span></td>' +
+        '<td>' + formatRupiah(t.cair) + '</td>' +
+        '<td>' + formatRupiah(t.saku) + '</td>' +
+        '<td>' + formatRupiah(t.itemTotal) + '</td>' +
+        '<td class="fw-bold">' + formatRupiah(t.totalPengeluaran) + '</td>' +
+        '<td class="fw-bold ' + (t.sisaSaldo < 0 ? 'badge-red' : '') + '">' + formatRupiah(t.sisaSaldo) + '</td>' +
+        '<td><button class="btn btn-sm btn-primary" data-edit-u="' + esc(s.id) + '">Isi Nota</button></td>' +
+        '</tr>'
+      );
+    })
+    .join('');
+
+  mainEl.innerHTML = [
+    '<div class="page-head">',
+    '  <div><h1>Rekap Nota &amp; Pemanfaatan Dana PIP</h1><p>Pantauan saldo real-time seluruh penerima PIP tanpa rumus manual Excel.</p></div>',
+    '  <div class="btn-row">',
+    '    <button class="btn btn-emerald" id="nota-cetak">Cetak Rekap Landscape</button>',
+    '    <button class="btn" id="nota-xlsx">Unduh Excel (.xlsx)</button>',
+    '  </div>',
+    '</div>',
+    '<div class="stats-grid">',
+    '  <div class="stat-card"><div class="stat-label">Total Dana Alokasi</div><div class="stat-val">', formatRupiah(sumCair), '</div></div>',
+    '  <div class="stat-card"><div class="stat-label">Total Pemanfaatan Terinput</div><div class="stat-val">', formatRupiah(sumPakai), '</div></div>',
+    '  <div class="stat-card"><div class="stat-label">Total Sisa Saldo</div><div class="stat-val">', formatRupiah(sumSaldo), '</div></div>',
+    '</div>',
+    '<div class="card"><div class="table-wrap"><table class="data-table">',
+    '  <thead><tr><th>No</th><th>Nama Siswa</th><th>Dana Cair</th><th>Uang Saku</th><th>Belanja Nota</th><th>Total Pakai</th><th>Sisa Saldo</th><th>Aksi</th></tr></thead>',
+    '  <tbody>', rowsHtml, '</tbody>',
+    '</table></div></div>'
+  ].join('');
+
+  document.getElementById('nota-cetak').addEventListener('click', () => openInPrintCenter('rekap_nota'));
+  document.getElementById('nota-xlsx').addEventListener('click', handleExportExcel);
+  mainEl.querySelectorAll('[data-edit-u]').forEach((b) => {
+    b.addEventListener('click', () => openStudentEditorModal(b.dataset.editU, 'dana'));
+  });
+}
+
+// =========================================================================
+// TAB: ALIH WALI & SURAT PERNYATAAN
+// =========================================================================
+
+function renderWaliView() {
+  const cache = getCache();
+  const rowsHtml = cache.waliList
+    .map(
+      (w) =>
+        '<tr>' +
+        '<td class="ta-center fw-bold">' + esc(w.noUrut) + '</td>' +
+        '<td><strong>' + esc(w.namaSiswa) + '</strong><span class="sub-meta">' + esc(w.noSurat) + ' &bull; ' + esc(w.tglSk) + '</span></td>' +
+        '<td>' + esc(w.ortuNama) + '<span class="sub-meta">' + esc(w.ortuHubungan) + '</span></td>' +
+        '<td><strong>' + esc(w.waliNama) + '</strong><span class="sub-meta">' + esc(w.waliHubungan) + '</span></td>' +
+        '<td><div class="btn-row">' +
+        '  <button class="btn btn-sm btn-primary" data-print-wali="' + esc(w.id) + '">Cetak Surat</button>' +
+        '  <button class="btn btn-sm" data-edit-wali="' + esc(w.id) + '">Ubah</button>' +
+        '  <button class="btn btn-sm btn-danger" data-del-wali="' + esc(w.id) + '">Hapus</button>' +
+        '</div></td>' +
+        '</tr>'
+    )
+    .join('');
+
+  mainEl.innerHTML = [
+    '<div class="page-head">',
+    '  <div><h1>Surat Alih Wali &amp; Surat Pernyataan Orang Tua</h1><p>Kelola data pindah wali pencairan PIP serta akses cetak Surat Pernyataan.</p></div>',
+    '  <div class="btn-row">',
+    '    <button class="btn btn-emerald" id="btn-add-wali">+ Buat Surat Alih Wali</button>',
+    '    <button class="btn btn-primary" id="btn-go-pernyataan">Buka Surat Pernyataan</button>',
+    '  </div>',
+    '</div>',
+    '<div class="card"><div class="table-wrap"><table class="data-table">',
+    '  <thead><tr><th>No</th><th>Siswa &amp; Nomor Surat</th><th>Pemberi Kuasa (Ortu)</th><th>Penerima Kuasa (Wali)</th><th>Aksi</th></tr></thead>',
+    '  <tbody>', rowsHtml, '</tbody>',
+    '</table></div></div>'
+  ].join('');
+
+  document.getElementById('btn-go-pernyataan').addEventListener('click', () => openInPrintCenter('surat_pernyataan'));
+  document.getElementById('btn-add-wali').addEventListener('click', () => openWaliFormModal(null));
+  mainEl.querySelectorAll('[data-print-wali]').forEach((b) => {
+    b.addEventListener('click', () => openInPrintCenter('alih_wali', { waliId: b.dataset.printWali }));
+  });
+  mainEl.querySelectorAll('[data-edit-wali]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const w = cache.waliList.find((x) => x.id === b.dataset.editWali);
+      if (w) openWaliFormModal(w);
+    });
+  });
+  mainEl.querySelectorAll('[data-del-wali]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      if (confirm('Hapus data surat alih wali ini?')) {
+        await deleteWali(b.dataset.delWali);
+        renderWaliView();
+        showToast('Data alih wali dihapus.');
+      }
+    });
+  });
+}
+
+function openWaliFormModal(existing = null) {
+  const isEdit = Boolean(existing);
+  const w = existing || {
+    namaSiswa: '',
+    noSurat: 'Nomor : 420/.../416-101.47/2026',
+    tglSk: 'Mojokerto, 04 Desember 2026',
+    ortuNama: '',
+    ortuTtl: '',
+    ortuNik: '',
+    ortuHubungan: 'IBU KANDUNG',
+    ortuAlamat: '',
+    waliNama: '',
+    waliTtl: '',
+    waliNik: '',
+    waliHubungan: 'KAKAK KANDUNG',
+    waliAlamat: ''
+  };
+  openModal([
+    '<div class="modal-card" style="max-width:720px;">',
+    '  <div class="modal-header"><div><h2>', isEdit ? 'Ubah Surat Pindah / Alih Wali' : 'Buat Surat Keterangan Pindah / Alih Wali', '</h2><small>', isEdit ? esc(w.kodeSurat) : 'Nomor urut dan kode surat dibuat otomatis', '</small></div><button class="btn btn-sm" id="w-close">Tutup</button></div>',
+    '  <form id="form-add-wali" class="modal-body">',
+    '    <div class="field-grid">',
+    '      <div class="field"><label>Nama Siswa Penerima PIP</label><input class="input" name="namaSiswa" value="', esc(w.namaSiswa), '" required></div>',
+    '      <div class="field"><label>Nomor Surat</label><input class="input" name="noSurat" value="', esc(w.noSurat), '" required></div>',
+    '      <div class="field"><label>Tanggal Surat</label><input class="input" name="tglSk" value="', esc(w.tglSk), '" required></div>',
+    '    </div>',
+    '    <h3 style="margin:0.85rem 0 0.4rem; font-size:0.95rem;">Data Pemberi Kuasa (Orang Tua)</h3>',
+    '    <div class="field-grid">',
+    '      <div class="field"><label>Nama Orang Tua</label><input class="input" name="ortuNama" value="', esc(w.ortuNama), '" required></div>',
+    '      <div class="field"><label>Tempat, Tgl Lahir</label><input class="input" name="ortuTtl" value="', esc(w.ortuTtl), '"></div>',
+    '      <div class="field"><label>NIK</label><input class="input" name="ortuNik" value="', esc(w.ortuNik), '"></div>',
+    '      <div class="field"><label>Hubungan Keluarga</label><input class="input" name="ortuHubungan" value="', esc(w.ortuHubungan), '"></div>',
+    '      <div class="field"><label>Alamat</label><input class="input" name="ortuAlamat" value="', esc(w.ortuAlamat), '"></div>',
+    '    </div>',
+    '    <h3 style="margin:0.85rem 0 0.4rem; font-size:0.95rem;">Data Penerima Kuasa (Wali)</h3>',
+    '    <div class="field-grid">',
+    '      <div class="field"><label>Nama Wali</label><input class="input" name="waliNama" value="', esc(w.waliNama), '" required></div>',
+    '      <div class="field"><label>Tempat, Tgl Lahir</label><input class="input" name="waliTtl" value="', esc(w.waliTtl), '"></div>',
+    '      <div class="field"><label>NIK</label><input class="input" name="waliNik" value="', esc(w.waliNik), '"></div>',
+    '      <div class="field"><label>Hubungan Keluarga</label><input class="input" name="waliHubungan" value="', esc(w.waliHubungan), '"></div>',
+    '      <div class="field"><label>Alamat</label><input class="input" name="waliAlamat" value="', esc(w.waliAlamat), '"></div>',
+    '    </div>',
+    '  </form>',
+    '  <div class="modal-footer">',
+    '    <button class="btn" id="w-cancel">Batal</button>',
+    '    <button class="btn btn-emerald" type="submit" form="form-add-wali">', isEdit ? 'Simpan Perubahan' : 'Simpan &amp; Siapkan Surat', '</button>',
+    '  </div>',
+    '</div>'
+  ].join(''));
+
+  document.getElementById('w-close').addEventListener('click', closeModal);
+  document.getElementById('w-cancel').addEventListener('click', closeModal);
+  document.getElementById('form-add-wali').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target).entries());
+    if (isEdit) {
+      data.id = existing.id;
+      data.noUrut = existing.noUrut;
+      data.kodeSurat = existing.kodeSurat;
+    }
+    const saved = await saveWali(data);
+    closeModal();
+    showToast(isEdit ? 'Data Alih Wali diperbarui.' : 'Surat Alih Wali tersimpan.');
+    if (isEdit) renderWaliView();
+    else openInPrintCenter('alih_wali', { waliId: saved.id });
+  });
+}
+
+// =========================================================================
+// TAB: DOKUMEN TIM, COVER, LABEL & MONEV
+// =========================================================================
+
+function renderDokumenTimView() {
+  mainEl.innerHTML = [
+    '<div class="page-head"><div><h1>Dokumen Pelengkap XLSB (SK Tim, Cover, Label &amp; Monev)</h1><p>Seluruh arsip administrasi tambahan yang ada di file Excel kini tersedia rapi dan siap cetak.</p></div></div>',
+    '<div class="grid-2">',
+    '  <div class="card"><div class="card-title">SK Tim Pengelola GNOTA Mandiri &amp; PIP</div><p>Keputusan Kepala Sekolah lengkap dengan Lampiran 1 Susunan Tim dan Lampiran 2 Uraian Tugas Tim.</p><button class="btn btn-primary" data-open-doc="sk_tim">Buka &amp; Cetak SK Tim</button></div>',
+    '  <div class="card"><div class="card-title">Cover Laporan &amp; Label Map Dokumen</div><p>Sampul depan bundel dokumen PIP beserta 5 label ordner siap tempel.</p><button class="btn btn-primary" data-open-doc="cover_label">Buka &amp; Cetak Cover + Label</button></div>',
+    '  <div class="card"><div class="card-title">Instrumen Monitoring &amp; Evaluasi (Monev)</div><p>Formulir evaluasi tingkat satuan pendidikan beserta ringkasan larangan Temuan Tim PIP Pusat.</p><button class="btn btn-primary" data-open-doc="instrumen_monev">Buka &amp; Cetak Instrumen Monev</button></div>',
+    '  <div class="card"><div class="card-title">Daftar Penerima PIP Kolektif 55 Anak</div><p>Rekap seluruh penerima PIP dengan catatan batas aktivasi &amp; kelengkapan berkas rangkap 2.</p><button class="btn btn-primary" data-open-doc="daftar_penerima_kolektif">Buka &amp; Cetak Daftar Kolektif</button></div>',
+    '</div>'
+  ].join('');
+
+  mainEl.querySelectorAll('[data-open-doc]').forEach((b) => {
+    b.addEventListener('click', () => openInPrintCenter(b.dataset.openDoc));
+  });
+}
+
+// =========================================================================
+// TAB: IMPOR XLSB, EKSPOR & MULTI-DEVICE SYNC
+// =========================================================================
+
+function renderSyncView() {
+  const prev = state.importPreview;
+  const previewHtml = prev
+    ? [
+        '<div class="alert alert-ok" style="margin-top:0.8rem;">',
+        '  <strong>File terdeteksi:</strong> ', esc(prev.fileName), '<br>',
+        '  <div class="field-grid" style="margin-top:0.5rem;">',
+        '    <div class="field"><label>Pilih Sheet Sumber Data</label><select class="input" id="imp-sheet">',
+        prev.sheetNames.map((n) => '<option value="' + esc(n) + '"' + (n === prev.selectedSheet ? ' selected' : '') + '>' + esc(n) + '</option>').join(''),
+        '    </select></div>',
+        '    <div class="field"><label>Masukkan Ke Tabel</label><select class="input" id="imp-target">',
+        '      <option value="penerima">Data Penerima PIP Aktif</option>',
+        '      <option value="nominasi">Data SK Nominasi Aktivasi</option>',
+        '    </select></div>',
+        '    <div class="field"><label>Mode Impor</label><select class="input" id="imp-mode">',
+        '      <option value="merge">Gabung / Update Data</option>',
+        '      <option value="replace">Ganti Semua Daftar Tabel Ini</option>',
+        '    </select></div>',
+        '  </div>',
+        '  <div class="btn-row" style="margin-top:0.65rem;"><button class="btn btn-emerald" id="btn-commit-import">Impor Data Sekarang</button></div>',
+        '</div>'
+      ].join('')
+    : '';
+
+  mainEl.innerHTML = [
+    '<div class="page-head"><div><h1>Impor Excel (.xlsb / .xlsx), Ekspor &amp; Sinkronisasi Multi-Device</h1><p>Perbarui data langsung dari file SIPINTAR atau gabungkan foto yang diunggah dari HP ke Laptop Operator.</p></div></div>',
+    '<div class="grid-2">',
+    '  <div class="card">',
+    '    <div class="card-title">1. Impor Data dari File Excel (.xlsb / .xlsx / .csv)</div>',
+    '    <p style="font-size:0.86rem; color:var(--slate);">Mendukung file <code>.xlsb</code> aplikasi lama maupun file unduhan langsung dari aplikasi <strong>SIPINTAR</strong> Kemendikbud.</p>',
+    '    <label class="btn btn-primary" style="cursor:pointer;">Pilih File .xlsb / .xlsx<input type="file" id="inp-import-excel" accept=".xlsb,.xlsx,.xls,.csv" class="hidden"></label>',
+    previewHtml,
+    '  </div>',
+
+    '  <div class="card">',
+    '    <div class="card-title">2. Sinkronisasi &amp; Backup Antar HP &amp; Laptop (.json)</div>',
+    '    <p style="font-size:0.86rem; color:var(--slate);">Karena aplikasi GitHub Pages berjalan offline-first di masing-masing perangkat, gunakan fitur ini untuk mengirim foto/data dari HP ke Laptop Operator.</p>',
+    '    <div class="btn-row" style="margin-bottom:0.75rem;">',
+    '      <button class="btn btn-emerald" id="btn-export-backup">Unduh Backup Lengkap (.json)</button>',
+    '      <button class="btn" id="btn-export-xlsx-sync">Unduh Rekap Excel (.xlsx)</button>',
+    '    </div>',
+    '    <div class="field" style="margin-bottom:0.6rem;">',
+    '      <label>Mode Saat Impor File Backup / Paket Siswa (.json)</label>',
+    '      <select class="input" id="sync-mode">',
+    '        <option value="merge">Gabung Cerdas (Smart Merge &mdash; disarankan saat terima paket foto dari HP)</option>',
+    '        <option value="replace">Pulihkan Penuh (Timpa seluruh database lokal)</option>',
+    '      </select>',
+    '    </div>',
+    '    <label class="btn btn-blue" style="cursor:pointer;">Impor / Gabung File Backup (.json)<input type="file" id="inp-import-json" accept=".json" class="hidden"></label>',
+    '  </div>',
+    '</div>',
+
+    '<div class="card">',
+    '  <div class="card-title">Reset ke Data Bawaan XLSB Awal</div>',
+    '  <p style="font-size:0.85rem; color:var(--slate);">Kembalikan 55 penerima PIP, 21 SK Nominasi, dan 12 data Alih Wali ke kondisi awal. <strong>Perhatian:</strong> foto &amp; isian penggunaan dana yang belum dibackup akan terhapus.</p>',
+    '  <button class="btn btn-danger" id="btn-reset-seed">Reset Data Awal SMPN 1 Gondang</button>',
+    '</div>'
+  ].join('');
+
+  document.getElementById('inp-import-excel').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const info = await inspectSpreadsheetFile(file);
+      const preferred = info.sheetNames.find((n) => /2026-55|nom|full|pip/i.test(n)) || info.sheetNames[0];
+      state.importPreview = { ...info, selectedSheet: preferred };
+      renderSyncView();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  if (prev) {
+    document.getElementById('imp-sheet').addEventListener('change', (e) => {
+      state.importPreview.selectedSheet = e.target.value;
+    });
+    document.getElementById('btn-commit-import').addEventListener('click', async () => {
+      try {
+        const target = document.getElementById('imp-target').value;
+        const mode = document.getElementById('imp-mode').value;
+        const rows = parseSheetToStudentRows(prev.workbook, prev.selectedSheet);
+        if (!rows.length) throw new Error('Tidak ada baris siswa terbaca pada sheet tersebut.');
+        const count =
+          target === 'nominasi'
+            ? mode === 'replace'
+              ? await replaceNominasiBulk(rows)
+              : await mergeNominasiBulk(rows)
+            : mode === 'replace'
+            ? await replacePenerimaBulk(rows)
+            : await mergePenerimaBulk(rows);
+        state.importPreview = null;
+        showToast(`Berhasil mengimpor ${count} siswa (${mode === 'replace' ? 'Ganti Semua' : 'Gabung/Update'}) dari "${prev.selectedSheet}".`);
+        setActiveTab(target === 'nominasi' ? 'nominasi' : 'siswa');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  document.getElementById('btn-export-backup').addEventListener('click', () => {
+    const payload = buildFullBackupJson();
+    downloadJsonFile(payload, `Backup-SIM-PIP-${new Date().toISOString().slice(0, 10)}.json`);
+    showToast('Backup JSON lengkap berhasil diunduh.');
+  });
+  document.getElementById('btn-export-xlsx-sync').addEventListener('click', handleExportExcel);
+
+  document.getElementById('inp-import-json').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const payload = JSON.parse(await file.text());
+      const mode = document.getElementById('sync-mode').value;
+      const res = await importBackupJson(payload, mode);
+      showToast(`Sinkronisasi selesai (${res.mode}): ${res.count} entri diproses.`);
+      renderSyncView();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('btn-reset-seed').addEventListener('click', async () => {
+    if (confirm('Yakin reset database ke 55 siswa bawaan awal? Pastikan sudah Backup JSON jika ada foto penting.')) {
+      await resetAllToDefaultSeed();
+      showToast('Database dikembalikan ke data awal XLSB.');
+      setActiveTab('dashboard');
+    }
+  });
+}
+
+// =========================================================================
+// TAB: PORTAL LAPOR MANDIRI SISWA / ORANG TUA (JALUR A WA/PDF + JALUR B CLOUD)
+// =========================================================================
+
+function syncPortalDraftToDbQuietly(student, usage, berkas) {
+  if (!student || !usage || !berkas) return Promise.resolve();
+  const tasks = [saveUsage(usage), saveBerkas(berkas)];
+  if (usage.noHpWali && usage.noHpWali !== student.noHpOrtu) {
+    student.noHpOrtu = usage.noHpWali;
+    tasks.push(saveStudent({ id: student.id, noHpOrtu: usage.noHpWali }));
+  }
+  return Promise.all(tasks);
+}
+
+function renderPortalSiswaView() {
+  const cache = getCache();
+  const profil = cache.profil || {};
+  const ps = state.portalState;
+  const student = ps.verifiedStudentId ? cache.penerima.find((s) => s.id === ps.verifiedStudentId) : null;
+  const isStudentMode = document.body.classList.contains('portal-student-mode');
+
+  if (ps.verifiedStudentId && !student) {
+    ps.verifiedStudentId = null;
+    ps.subStep = 1;
+  }
+
+  const headerModeBtn = isStudentMode
+    ? '<button type="button" class="btn btn-sm" id="portal-exit-student-mode">Mode Operator</button>'
+    : '';
+
+  const stepsHtml = [
+    '<div class="wizard-steps">',
+    '  <div class="wizard-step ', ps.subStep === 1 ? 'active' : student ? 'done' : '', '" data-pstep="1"><strong>1. Verifikasi</strong><span>NISN &amp; Tgl Lahir</span></div>',
+    '  <div class="wizard-step ', ps.subStep === 2 ? 'active' : student && ps.subStep > 2 ? 'done' : '', '" data-pstep="2"><strong>2. Penggunaan Dana</strong><span>Rincian Belanja</span></div>',
+    '  <div class="wizard-step ', ps.subStep === 3 ? 'active' : student && ps.subStep > 3 ? 'done' : '', '" data-pstep="3"><strong>3. Foto &amp; Berkas</strong><span>4 Foto + KTP/KK/Akta</span></div>',
+    '  <div class="wizard-step ', ps.subStep === 4 ? 'active' : '', '" data-pstep="4"><strong>4. Kirim Laporan</strong><span>Online / WA / PDF</span></div>',
+    '</div>'
+  ].join('');
+
+  let stepBodyHtml = '';
+
+  if (!student || ps.subStep === 1) {
+    stepBodyHtml = [
+      '<div class="card">',
+      '  <div class="card-title">Langkah 1 &mdash; Verifikasi Identitas Penerima PIP</div>',
+      '  <p style="font-size:0.88rem; color:var(--slate); margin-top:0;">Masukkan <strong>NISN</strong> dan <strong>Tanggal Lahir</strong> ananda untuk membuka formulir laporan milik sendiri (data teman sekelas otomatis tersembunyi).</p>',
+      ps.verifyError ? '<div class="alert alert-danger" style="margin-bottom:0.75rem;">' + esc(ps.verifyError) + '</div>' : '',
+      '  <form id="portal-verify-form">',
+      '    <div class="field-grid">',
+      '      <div class="field"><label>NISN Siswa (10 Digit)</label><input class="input" id="portal-nisn" inputmode="numeric" placeholder="contoh: 0112345678" value="', esc(ps.nisnInput), '" required></div>',
+      '      <div class="field"><label>Tanggal Lahir Siswa</label><input class="input" id="portal-dob" type="date" value="', esc(ps.dobInput), '" required></div>',
+      '    </div>',
+      '    <div class="btn-row" style="margin-top:0.85rem;">',
+      '      <button type="submit" class="btn btn-emerald">Verifikasi &amp; Buka Formulir Saya</button>',
+      '      <button type="button" class="btn" id="portal-open-guide-1">Lihat Petunjuk Lengkap</button>',
+      '    </div>',
+      '  </form>',
+      '</div>'
+    ].join('');
+  } else {
+    if (!ps.draftUsage || ps.draftUsage.siswaId !== student.id) {
+      ps.draftUsage = JSON.parse(JSON.stringify(cache.penggunaanMap.get(student.id) || createDefaultUsage(student)));
+    }
+    if (!ps.draftBerkas || ps.draftBerkas.siswaId !== student.id) {
+      ps.draftBerkas = JSON.parse(JSON.stringify(cache.berkasMap.get(student.id) || createDefaultBerkas(student.id)));
+    }
+    const u = ps.draftUsage;
+    const b = ps.draftBerkas;
+    const val = validatePenggunaanDana(u, b, student);
+    const fotoKeys = ['fotoPegangUang', 'fotoStruk', 'fotoNota', 'fotoBarang'];
+    const docKeys = ['ktpBapak', 'ktpIbu', 'kartuKeluarga', 'aktaLahir'];
+    const fotoCount = fotoKeys.filter((k) => Boolean(b[k])).length;
+    const docCount = docKeys.filter((k) => Boolean(b[k])).length;
+
+    const studentCard = [
+      '<div class="card" style="background:linear-gradient(135deg,#f8fafc,#eef2ff); border-color:#cbd5e1;">',
+      '  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.75rem;">',
+      '    <div>',
+      '      <div style="font-size:0.78rem; color:var(--slate); font-weight:700;">PENERIMA PIP TERVERIFIKASI</div>',
+      '      <div style="font-size:1.12rem; font-weight:800; color:var(--navy);">', esc(student.namaPd), ' &mdash; Kelas ', esc(student.rombel), '</div>',
+      '      <div style="font-size:0.84rem; color:var(--slate);">NISN: <strong>', esc(student.nisn), '</strong> &bull; Rekening: <strong>', esc(student.noRekening), '</strong> &bull; Dana: <strong>', formatRupiah(student.nominal), '</strong></div>',
+      '    </div>',
+      '    <button type="button" class="btn btn-sm btn-danger" id="portal-btn-logout">Ganti Siswa / Keluar</button>',
+      '  </div>',
+      '</div>'
+    ].join('');
+
+    const validationBanner =
+      val.errors.length || val.warnings.length
+        ? [
+            '<div class="alert ', val.errors.length ? 'alert-danger' : 'alert-warn', '">',
+            '  <strong>Catatan Pemeriksaan Kelengkapan Laporan:</strong>',
+            '  <ul style="margin:4px 0 0 18px;">',
+            ...val.errors.map((errMsg) => '<li>' + esc(errMsg) + '</li>'),
+            ...val.warnings.map((warnMsg) => '<li>' + esc(warnMsg) + '</li>'),
+            '  </ul>',
+            '</div>'
+          ].join('')
+        : '<div class="alert alert-ok">Rincian dana dan kelengkapan sesuai aturan PIP &amp; bebas temuan Monev.</div>';
+
+    if (ps.subStep === 2) {
+      const itemsRows = (u.items || [])
+        .map(
+          (it, idx) =>
+            '<tr>' +
+            '<td class="ta-center">' + (idx + 2) + '</td>' +
+            '<td><input class="input" data-p-idx="' + idx + '" data-p-field="tanggal" placeholder="tgl/bln/2026" value="' + esc(it.tanggal) + '"></td>' +
+            '<td><input class="input" data-p-idx="' + idx + '" data-p-field="uraian" placeholder="mis. Sepatu sekolah / Tas / Seragam" value="' + esc(it.uraian) + '"></td>' +
+            '<td><input class="input" type="number" min="0" step="1000" data-p-idx="' + idx + '" data-p-field="jumlah" value="' + esc(it.jumlah) + '"></td>' +
+            '<td class="ta-center"><label><input type="checkbox" data-p-idx="' + idx + '" data-p-field="adaNota"' + (it.adaNota !== false ? ' checked' : '') + '> Nota</label></td>' +
+            '<td><button type="button" class="btn btn-sm btn-danger" data-p-del="' + idx + '">Hapus</button></td>' +
+            '</tr>'
+        )
+        .join('');
+
+      stepBodyHtml = [
+        studentCard,
+        '<div class="card">',
+        '  <div class="card-title">Langkah 2 &mdash; Isi Rincian Penggunaan Dana PIP</div>',
+        validationBanner,
+        '  <div class="field-grid" style="margin:0.75rem 0;">',
+        '    <div class="field"><label>Tanggal Pencairan di Bank</label><input class="input" id="p-tgl-cair" placeholder="mis. 15 Mei 2026" value="', esc(u.tanggalCairAktual), '"></div>',
+        '    <div class="field"><label>Uang Saku Harian (Maks Rp 200.000)</label><input class="input" id="p-saku" type="number" min="0" max="200000" step="5000" value="', esc(u.uangSaku), '"></div>',
+        '    <div class="field"><label>Nama Orang Tua / Wali Penandatangan</label><input class="input" id="p-wali" value="', esc(u.namaWaliPenandatangan), '"></div>',
+        '    <div class="field"><label>No. HP / WhatsApp Orang Tua</label><input class="input" id="p-hp" inputmode="tel" placeholder="08xxxxxxxxxx" value="', esc(u.noHpWali), '"></div>',
+        '    <div class="field"><label>Tanggal Laporan</label><input class="input" id="p-tgl-lap" value="', esc(u.tanggalLaporan), '"></div>',
+        '    <div class="field"><label>Status Struk Penarikan Bank</label><select class="input" id="p-struk"><option value="Ada"', u.statusStruk === 'Ada' ? ' selected' : '', '>Ada</option><option value="Tidak Ada / Hilang"', u.statusStruk !== 'Ada' ? ' selected' : '', '>Tidak Ada / Hilang</option></select></div>',
+        '  </div>',
+        '  <div class="card-title">Daftar Belanja Kebutuhan Sekolah <button type="button" class="btn btn-sm btn-emerald" id="p-btn-add-item">+ Tambah Baris Belanja</button></div>',
+        '  <div class="table-wrap">',
+        '    <table class="data-table">',
+        '      <thead><tr><th>No</th><th>Tanggal</th><th>Uraian Pembelian</th><th>Jumlah (Rp)</th><th>Bukti Nota</th><th>Aksi</th></tr></thead>',
+        '      <tbody>',
+        '        <tr style="background:#f8fafc;"><td class="ta-center">1</td><td>', esc(u.tanggalCairAktual || '-'), '</td><td>Uang saku Harian (maksimal Rp 200.000,00)</td><td class="fw-bold">', formatRupiah(u.uangSaku), '</td><td class="ta-center">-</td><td>Otomatis</td></tr>',
+        itemsRows,
+        '      </tbody>',
+        '    </table>',
+        '  </div>',
+        '  <div class="stats-grid" style="margin-top:0.85rem;">',
+        '    <div class="stat-card"><div class="stat-label">Dana Cair PIP</div><div class="stat-val">', formatRupiah(val.totals.cair), '</div></div>',
+        '    <div class="stat-card"><div class="stat-label">Total Belanja + Saku</div><div class="stat-val">', formatRupiah(val.totals.totalPengeluaran), '</div></div>',
+        '    <div class="stat-card"><div class="stat-label">Sisa Saldo</div><div class="stat-val">', formatRupiah(val.totals.sisaSaldo), '</div></div>',
+        '  </div>',
+        '  <div class="btn-row" style="margin-top:1rem; justify-content:flex-end;">',
+        '    <button type="button" class="btn btn-emerald" id="portal-to-step-3">Simpan &amp; Lanjut ke Unggah Foto &rarr;</button>',
+        '  </div>',
+        '</div>'
+      ].join('');
+    } else if (ps.subStep === 3) {
+      const renderPortalSlotGrid = (slots) =>
+        [
+          '<div class="upload-grid">',
+          slots
+            .map((sl) => {
+              const img = b[sl.key];
+              return (
+                '<div class="upload-card">' +
+                '  <div class="upload-card-title">' + esc(sl.title) + '</div>' +
+                '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="preview">' : '<span>Belum ada foto</span>') + '</div>' +
+                '  <div class="btn-row">' +
+                '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Kamera / Galeri<input type="file" accept="image/*" capture="environment" class="hidden" data-p-upload="' + sl.key + '"></label>' +
+                (img ? '<button type="button" class="btn btn-sm" data-p-rotate="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-p-clear="' + sl.key + '">Hapus</button>' : '') +
+                '  </div>' +
+                '</div>'
+              );
+            })
+            .join(''),
+          '</div>'
+        ].join('');
+
+      const reportPhotoSlots = [
+        { key: 'fotoPegangUang', title: '1. Foto Anak Pegang Uang + ATM/Tabungan' },
+        { key: 'fotoStruk', title: '2. Foto Struk / Bukti Penarikan Bank' },
+        { key: 'fotoNota', title: '3. Foto Nota / Kuitansi Pembelian' },
+        { key: 'fotoBarang', title: '4. Foto Barang / Seragam / Sepatu' }
+      ];
+      const docPhotoSlots = [
+        { key: 'ktpBapak', title: '1A. Foto / Scan KTP Bapak' },
+        { key: 'ktpIbu', title: '1B. Foto / Scan KTP Ibu' },
+        { key: 'kartuKeluarga', title: '2. Foto / Scan Kartu Keluarga (KK)' },
+        { key: 'aktaLahir', title: '3. Foto / Scan Akta Lahir Anak' }
+      ];
+
+      stepBodyHtml = [
+        studentCard,
+        '<div class="card">',
+        '  <div class="card-title">Langkah 3 &mdash; Foto Laporan (', fotoCount, '/4) &amp; Berkas Pendukung (', docCount, '/4)</div>',
+        '  <div class="alert alert-info" style="margin-bottom:0.85rem;">Foto langsung dari kamera HP akan dikompresi ringan agar cepat terkirim ke sekolah dan menempel rapi pada formulir laporan.</div>',
+        '  <h3 style="margin:0.5rem 0; font-size:0.95rem; color:var(--navy);">A. 4 Foto Wajib Bukti Penggunaan Dana PIP</h3>',
+        renderPortalSlotGrid(reportPhotoSlots),
+        '  <h3 style="margin:1.1rem 0 0.5rem; font-size:0.95rem; color:var(--navy);">B. Berkas Pendukung (Melekat di Bawah Form)</h3>',
+        '  <div class="field" style="max-width:440px; margin-bottom:0.75rem;">',
+        '    <label>Susunan Cetak KTP, KK &amp; Akta Lahir</label>',
+        '    <select class="input" id="p-b-mode">',
+        '      <option value="satuhalaman"', b.modeBerkas !== 'terpisah' ? ' selected' : '', '>1 Halaman Gabung (KTP Bapak-Ibu + KK + Akta)</option>',
+        '      <option value="terpisah"', b.modeBerkas === 'terpisah' ? ' selected' : '', '>Terpisah Per Halaman Besar</option>',
+        '    </select>',
+        '  </div>',
+        renderPortalSlotGrid(docPhotoSlots),
+        '  <div class="btn-row" style="margin-top:1rem; justify-content:space-between;">',
+        '    <button type="button" class="btn" id="portal-back-step-2">&larr; Kembali ke Rincian Dana</button>',
+        '    <button type="button" class="btn btn-emerald" id="portal-to-step-4">Simpan &amp; Lanjut ke Pengiriman &rarr;</button>',
+        '  </div>',
+        '</div>'
+      ].join('');
+    } else {
+      const hasGasCloud = Boolean(String(profil.gasWebhookUrl || '').trim());
+      const cloudStatusHtml = ps.lastCloudResult
+        ? '<div class="alert alert-ok" style="margin-top:0.65rem;"><strong>Terkirim Online ke Server Sekolah!</strong> ' + esc(ps.lastCloudResult.message || 'Data tersimpan di Google Drive &amp; Sheets sekolah.') + '</div>'
+        : '';
+
+      stepBodyHtml = [
+        studentCard,
+        '<div class="card">',
+        '  <div class="card-title">Langkah 4 &mdash; Kirim Laporan ke Sekolah &amp; Unduh Bukti PDF</div>',
+        validationBanner,
+        '  <div class="stats-grid" style="margin:0.75rem 0;">',
+        '    <div class="stat-card"><div class="stat-label">Foto Laporan Terisi</div><div class="stat-val">', fotoCount, ' / 4</div></div>',
+        '    <div class="stat-card"><div class="stat-label">Berkas (KTP/KK/Akta)</div><div class="stat-val">', docCount, ' / 4</div></div>',
+        '    <div class="stat-card"><div class="stat-label">Total Belanja Tercatat</div><div class="stat-val">', formatRupiah(val.totals.totalPengeluaran), '</div></div>',
+        '  </div>',
+        '  <div class="grid-2" style="margin-top:0.75rem;">',
+        '    <div class="card" style="margin:0; background:#f8fafc;">',
+        '      <div class="card-title">Opsi A &mdash; Kirim Paket via WhatsApp Petugas</div>',
+        '      <p style="font-size:0.84rem; color:var(--slate); margin-top:0;">Menghasilkan paket data + seluruh foto (<code>.json</code>) untuk dikirim langsung ke WhatsApp petugas PIP sekolah. Di HP Android/iOS, file otomatis dibagikan atau terunduh lalu WhatsApp terbuka.</p>',
+        '      <div class="btn-row">',
+        '        <button type="button" class="btn btn-emerald" data-wa-officer="Pak Ilyas" data-wa-phone="', esc(profil.waPetugasIlyas || ''), '">Kirim ke Pak Ilyas</button>',
+        '        <button type="button" class="btn btn-emerald" data-wa-officer="Bu Auliya" data-wa-phone="', esc(profil.waPetugasAuliya || ''), '">Kirim ke Bu Auliya</button>',
+        '        <button type="button" class="btn btn-emerald" data-wa-officer="Bu Rika" data-wa-phone="', esc(profil.waPetugasRika || ''), '">Kirim ke Bu Rika</button>',
+        '      </div>',
+        '    </div>',
+        '    <div class="card" style="margin:0; background:#f8fafc;">',
+        '      <div class="card-title">Opsi B &mdash; Kirim Langsung Online (Cloud Sekolah)</div>',
+        hasGasCloud
+          ? '<p style="font-size:0.84rem; color:var(--slate); margin-top:0;">Mode Cloud Google Apps Script aktif! Tekan tombol di bawah untuk menyimpan foto &amp; laporan langsung ke Google Drive sekolah.</p><button type="button" class="btn btn-blue" id="portal-submit-cloud">Kirim Langsung Online ke Sekolah</button>'
+          : '<div class="alert alert-warn" style="margin:0;">Mode Cloud Online belum diaktifkan Operator sekolah. Silakan gunakan <strong>Opsi A (Kirim via WhatsApp Petugas)</strong> dan <strong>Opsi C (Unduh PDF)</strong>.</div>',
+        cloudStatusHtml,
+        '    </div>',
+        '  </div>',
+        '  <div class="card" style="margin-top:0.9rem; background:#ffffff;">',
+        '    <div class="card-title">Opsi C &mdash; Unduh Arsip Mandiri (PDF Cetak &amp; Backup JSON)</div>',
+        '    <div class="btn-row">',
+        '      <button type="button" class="btn btn-primary" id="portal-download-pdf">Unduh PDF Form Laporan + Foto + Berkas (F4)</button>',
+        '      <button type="button" class="btn" id="portal-download-json">Unduh File Paket Mentah (.json)</button>',
+        '    </div>',
+        '  </div>',
+        '  <div class="btn-row" style="margin-top:0.9rem;">',
+        '    <button type="button" class="btn" id="portal-back-step-3">&larr; Kembali Ubah Foto / Berkas</button>',
+        '  </div>',
+        '</div>'
+      ].join('');
+    }
+  }
+
+  mainEl.innerHTML = [
+    '<div class="portal-shell">',
+    '  <div class="page-head">',
+    '    <div>',
+    '      <h1>Portal Lapor Mandiri Siswa / Orang Tua PIP</h1>',
+    '      <p>Isi penggunaan dana, jepret 4 foto laporan &amp; berkas (KTP/KK/Akta), lalu kirim ke petugas PIP SMPN 1 Gondang.</p>',
+    '    </div>',
+    '    <div class="btn-row">',
+    headerModeBtn,
+    '      <button type="button" class="btn btn-sm" id="portal-open-guide">Petunjuk Pengisian</button>',
+    '    </div>',
+    '  </div>',
+    stepsHtml,
+    stepBodyHtml,
+    '</div>'
+  ].join('');
+
+  const exitBtn = document.getElementById('portal-exit-student-mode');
+  if (exitBtn) {
+    exitBtn.addEventListener('click', () => {
+      if (confirm('Tutup Mode Siswa untuk membuka menu Operator lengkap?')) {
+        document.body.classList.remove('portal-student-mode');
+        try {
+          window.history.replaceState({}, '', window.location.pathname);
+        } catch {}
+        renderPortalSiswaView();
+      }
+    });
+  }
+
+  const openGuideBtn = document.getElementById('portal-open-guide');
+  if (openGuideBtn) {
+    openGuideBtn.addEventListener('click', () => {
+      state.petunjukTab = 'siswa';
+      setActiveTab('petunjuk');
+    });
+  }
+  const openGuide1 = document.getElementById('portal-open-guide-1');
+  if (openGuide1) {
+    openGuide1.addEventListener('click', () => {
+      state.petunjukTab = 'siswa';
+      setActiveTab('petunjuk');
+    });
+  }
+
+  mainEl.querySelectorAll('[data-pstep]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      const targetStep = Number(el.dataset.pstep) || 1;
+      if (targetStep > 1 && !student) {
+        showToast('Verifikasi NISN & Tanggal Lahir terlebih dahulu.', true);
+        return;
+      }
+      if (student && ps.draftUsage && ps.draftBerkas) {
+        await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+      }
+      ps.subStep = targetStep;
+      renderPortalSiswaView();
+    });
+  });
+
+  if (!student || ps.subStep === 1) {
+    const formVerify = document.getElementById('portal-verify-form');
+    if (formVerify) {
+      formVerify.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const nisnVal = document.getElementById('portal-nisn').value.trim();
+        const dobVal = document.getElementById('portal-dob').value.trim();
+        ps.nisnInput = nisnVal;
+        ps.dobInput = dobVal;
+        const res = verifyStudentForPortal(nisnVal, dobVal);
+        if (!res.ok) {
+          ps.verifyError = res.error;
+          renderPortalSiswaView();
+          return;
+        }
+        ps.verifyError = '';
+        ps.verifiedStudentId = res.student.id;
+        ps.draftUsage = JSON.parse(JSON.stringify(cache.penggunaanMap.get(res.student.id) || createDefaultUsage(res.student)));
+        ps.draftBerkas = JSON.parse(JSON.stringify(cache.berkasMap.get(res.student.id) || createDefaultBerkas(res.student.id)));
+        ps.lastCloudResult = null;
+        ps.subStep = 2;
+        showToast('Selamat datang, ' + res.student.namaPd + '. Silakan lengkapi laporan Anda.');
+        renderPortalSiswaView();
+      });
+    }
+    return;
+  }
+
+  const logoutBtn = document.getElementById('portal-btn-logout');
+  if (logoutBtn) {
+    logoutBtn.addEventListener('click', () => {
+      ps.verifiedStudentId = null;
+      ps.draftUsage = null;
+      ps.draftBerkas = null;
+      ps.lastCloudResult = null;
+      ps.verifyError = '';
+      ps.subStep = 1;
+      renderPortalSiswaView();
+    });
+  }
+
+  if (ps.subStep === 2) {
+    const u = ps.draftUsage;
+    document.getElementById('p-tgl-cair').addEventListener('input', (e) => {
+      u.tanggalCairAktual = e.target.value;
+    });
+    document.getElementById('p-saku').addEventListener('change', (e) => {
+      u.uangSaku = Number(e.target.value) || 0;
+      renderPortalSiswaView();
+    });
+    document.getElementById('p-wali').addEventListener('input', (e) => {
+      u.namaWaliPenandatangan = e.target.value;
+    });
+    document.getElementById('p-hp').addEventListener('input', (e) => {
+      u.noHpWali = e.target.value;
+    });
+    document.getElementById('p-tgl-lap').addEventListener('input', (e) => {
+      u.tanggalLaporan = e.target.value;
+    });
+    document.getElementById('p-struk').addEventListener('change', (e) => {
+      u.statusStruk = e.target.value;
+    });
+    document.getElementById('p-btn-add-item').addEventListener('click', () => {
+      u.items.push({ id: 'it-' + Date.now(), tanggal: '', uraian: '', jumlah: 0, adaNota: true });
+      renderPortalSiswaView();
+    });
+    mainEl.querySelectorAll('[data-p-idx]').forEach((inp) => {
+      const idx = Number(inp.dataset.pIdx);
+      const field = inp.dataset.pField;
+      const evName = inp.type === 'checkbox' || inp.type === 'number' ? 'change' : 'input';
+      inp.addEventListener(evName, (e) => {
+        if (field === 'adaNota') u.items[idx].adaNota = e.target.checked;
+        else if (field === 'jumlah') u.items[idx].jumlah = Number(e.target.value) || 0;
+        else u.items[idx][field] = e.target.value;
+        if (field === 'jumlah' || field === 'adaNota') renderPortalSiswaView();
+      });
+    });
+    mainEl.querySelectorAll('[data-p-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        u.items.splice(Number(btn.dataset.pDel), 1);
+        renderPortalSiswaView();
+      });
+    });
+    document.getElementById('portal-to-step-3').addEventListener('click', async () => {
+      await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+      ps.subStep = 3;
+      renderPortalSiswaView();
+    });
+  } else if (ps.subStep === 3) {
+    const b = ps.draftBerkas;
+    const modeEl = document.getElementById('p-b-mode');
+    if (modeEl) {
+      modeEl.addEventListener('change', (e) => {
+        b.modeBerkas = e.target.value;
+      });
+    }
+    mainEl.querySelectorAll('[data-p-upload]').forEach((inp) => {
+      inp.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          b[inp.dataset.pUpload] = await compressImageFile(file, 1400, 0.82);
+          await syncPortalDraftToDbQuietly(student, ps.draftUsage, b);
+          showToast('Foto tersimpan & dikompresi rapi.');
+          renderPortalSiswaView();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    });
+    mainEl.querySelectorAll('[data-p-rotate]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slot = btn.dataset.pRotate;
+        if (!b[slot]) return;
+        b[slot] = await rotateDataUrl(b[slot], 90);
+        await syncPortalDraftToDbQuietly(student, ps.draftUsage, b);
+        renderPortalSiswaView();
+      });
+    });
+    mainEl.querySelectorAll('[data-p-clear]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        b[btn.dataset.pClear] = '';
+        await syncPortalDraftToDbQuietly(student, ps.draftUsage, b);
+        renderPortalSiswaView();
+      });
+    });
+    document.getElementById('portal-back-step-2').addEventListener('click', async () => {
+      await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+      ps.subStep = 2;
+      renderPortalSiswaView();
+    });
+    document.getElementById('portal-to-step-4').addEventListener('click', async () => {
+      await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+      ps.subStep = 4;
+      renderPortalSiswaView();
+    });
+  } else if (ps.subStep === 4) {
+    document.getElementById('portal-back-step-3').addEventListener('click', () => {
+      ps.subStep = 3;
+      renderPortalSiswaView();
+    });
+
+    mainEl.querySelectorAll('[data-wa-officer]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+        const pkg = buildStudentPackageJson(student.id);
+        const officerName = btn.dataset.waOfficer;
+        const officerPhone = btn.dataset.waPhone;
+        const res = await sendStudentPackageToSchoolWa({
+          student,
+          pkgPayload: pkg,
+          officerName,
+          officerPhone
+        });
+        if (res.method === 'web_share') {
+          showToast('Paket laporan ' + res.fileName + ' dibagikan! Silakan pilih chat ' + officerName + '.');
+        } else {
+          showToast('File ' + res.fileName + ' terunduh & WhatsApp dibuka. Silakan lampirkan file tersebut ke chat ' + officerName + '.');
+        }
+      });
+    });
+
+    const cloudBtn = document.getElementById('portal-submit-cloud');
+    if (cloudBtn) {
+      cloudBtn.addEventListener('click', async () => {
+        try {
+          cloudBtn.disabled = true;
+          cloudBtn.textContent = 'Mengunggah foto & laporan ke Google Drive...';
+          await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+          const pkg = buildStudentPackageJson(student.id);
+          const res = await submitReportToGasCloud(profil.gasWebhookUrl, profil.gasToken, pkg);
+          ps.lastCloudResult = res;
+          showToast('Berhasil terkirim online ke server sekolah!');
+          renderPortalSiswaView();
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          if (cloudBtn) {
+            cloudBtn.disabled = false;
+            cloudBtn.textContent = 'Kirim Langsung Online ke Sekolah';
+          }
+        }
+      });
+    }
+
+    document.getElementById('portal-download-pdf').addEventListener('click', async () => {
+      try {
+        await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+        const htmlString = renderFormDanaPlusBerkas(student, ps.draftUsage, ps.draftBerkas, profil, {
+          paper: 'F4',
+          orientation: 'portrait'
+        });
+        const fileName = await downloadStudentReportPdf({
+          student,
+          htmlString,
+          paper: 'F4',
+          orientation: 'portrait'
+        });
+        showToast('PDF laporan ' + fileName + ' berhasil diunduh!');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById('portal-download-json').addEventListener('click', async () => {
+      await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
+      const pkg = buildStudentPackageJson(student.id);
+      const safeName = String(student.namaPd || 'Siswa').replace(/[^a-zA-Z0-9]+/g, '_');
+      downloadJsonFile(pkg, 'Paket-Lapor-PIP-' + student.noUrut + '-' + safeName + '.json');
+      showToast('File paket laporan (.json) berhasil diunduh.');
+    });
+  }
+}
+
+// =========================================================================
+// TAB: MENU PETUNJUK INTERAKTIF (SISWA, OPERATOR & SERVER CLOUD GRATIS)
+// =========================================================================
+
+function renderPetunjukView() {
+  const tab = state.petunjukTab || 'siswa';
+  const portalUrl = buildStudentPortalUrl('');
+  const isStudentMode = document.body.classList.contains('portal-student-mode');
+
+  const tabContentHtml =
+    tab === 'siswa'
+      ? [
+          '<div class="card">',
+          '  <div class="card-title">Panduan Melapor Mandiri PIP (Untuk Siswa &amp; Orang Tua)</div>',
+          '  <div class="guide-step-list">',
+          '    <div class="guide-step-item"><div class="guide-num">1</div><div><strong>Buka Portal Siswa &amp; Verifikasi Identitas</strong><br>Buka tab <strong>Portal Siswa</strong> (atau tautan langsung dari wali kelas/grup WA sekolah), lalu masukkan <strong>NISN (10 digit)</strong> dan <strong>Tanggal Lahir</strong> ananda. Hanya data milik ananda sendiri yang akan tampil.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">2</div><div><strong>Isi Rincian Penggunaan Dana PIP</strong><br>Catat tanggal pencairan bank, uang saku (maksimal Rp 200.000), nama &amp; nomor WA wali, lalu tambahkan rincian belanja kebutuhan sekolah (seragam, sepatu hitam, tas, buku/LKS, ATK). Pastikan sisa saldo tidak negatif.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">3</div><div><strong>Foto Langsung 4 Bukti Laporan + Berkas KTP/KK/Akta</strong><br>Gunakan kamera HP untuk mengambil: (1) Foto ananda memegang uang + buku tabungan/ATM, (2) Foto struk penarikan bank, (3) Foto nota belanja, (4) Foto barang yang dibeli; serta fotokopi/foto KTP Bapak &amp; Ibu, Kartu Keluarga, dan Akta Lahir.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">4</div><div><strong>Kirim ke Petugas PIP &amp; Unduh PDF Arsip</strong><br>Pilih <strong>Kirim Langsung Online</strong> (jika tombol aktif), atau tekan tombol <strong>Kirim via WhatsApp</strong> ke Pak Ilyas / Bu Auliya / Bu Rika lalu lampirkan file <code>Paket-Lapor-PIP-*.json</code>. Jangan lupa unduh file <strong>PDF</strong> untuk simpanan orang tua.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Serahkan Nota Asli &amp; Berkas Fisik ke Sekolah</strong><br>Setelah diverifikasi tim PIP, serahkan berkas fisik cetak + nota asli rangkap 2 kepada petugas pengumpul di sekolah sesuai batas jadwal aktivasi.</div></div>',
+          '  </div>',
+          '  <div class="btn-row" style="margin-top:1rem;"><button type="button" class="btn btn-emerald" id="guide-go-portal">Buka Portal Siswa Sekarang &rarr;</button></div>',
+          '</div>'
+        ].join('')
+      : tab === 'operator'
+      ? [
+          '<div class="card">',
+          '  <div class="card-title">Panduan Operator / Tim Pengelola PIP Sekolah</div>',
+          '  <div class="guide-step-list">',
+          '    <div class="guide-step-item"><div class="guide-num">1</div><div><strong>Bagikan Link Portal Siswa ke Grup WA Orang Tua</strong><br>Gunakan tautan global <code>' + esc(portalUrl) + '</code> atau kirim tautan khusus per anak lewat menu <strong>Data &amp; Foto &rarr; Ubah / Foto &rarr; Salin Link Lapor</strong> (atau tombol <strong>Kirim PDF ke Ortu</strong> yang otomatis melampirkan tautan Portal Siswa).</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">2</div><div><strong>Terima Kiriman Paket Siswa via WhatsApp (.json)</strong><br>Saat orang tua mengirim file <code>Paket-Lapor-PIP-*.json</code> ke WhatsApp Pak Ilyas / Bu Auliya / Bu Rika, buka tab <strong>Data &amp; Foto &rarr; Terima Paket Siswa (.json)</strong>. Seluruh isian belanja &amp; 8 foto otomatis masuk ke database lokal tanpa menimpa data anak lain!</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">3</div><div><strong>Atau Tarik Laporan dari Server Cloud (Jika GAS Diaktifkan)</strong><br>Klik tombol <strong>Tarik Laporan Cloud</strong> di tab <strong>Data &amp; Foto</strong> untuk mengunduh otomatis semua laporan siswa yang masuk lewat Google Apps Script ke laptop operator.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">4</div><div><strong>Import Pembaruan Data Excel / XLSB / SIPINTAR &amp; Kelola CRUD</strong><br>Klik <strong>Import Excel / CSV</strong> pada tab <strong>Data &amp; Foto</strong> maupun <strong>SK Nominasi</strong> untuk menambah/memperbarui data penerima, atau gunakan tombol <strong>Edit Data</strong> / <strong>Hapus</strong> di setiap baris tabel.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Cetak Presisi F4 / A4, Ekspor PDF, DOCX, ZIP &amp; Backup</strong><br>Masuk ke <strong>Pusat Cetak</strong> untuk mencetak satuan atau massal pada kertas <strong>F4 (215 &times; 330 mm)</strong> / A4 Portrait maupun Landscape, lalu unduh backup lengkap JSON secara berkala.</div></div>',
+          '  </div>',
+          '  <div class="btn-row" style="margin-top:1rem;">',
+          '    <button type="button" class="btn btn-primary" id="guide-copy-portal-url">Salin Link Portal Siswa Global</button>',
+          '    <button type="button" class="btn" id="guide-go-siswa">Buka Tab Data &amp; Foto</button>',
+          '  </div>',
+          '</div>'
+        ].join('')
+      : [
+          '<div class="card">',
+          '  <div class="card-title">Cara Aktifkan Penerima Laporan Online 24/7 Gratis (Google Apps Script)</div>',
+          '  <p style="font-size:0.86rem; color:var(--slate); margin-top:0;">Karena GitHub Pages bersifat statis, secara bawaan laporan dikirim lewat file paket WhatsApp (<code>.json</code>). Agar siswa bisa menekan <strong>Kirim Langsung Online ke Sekolah</strong> tanpa biaya server apa pun, aktifkan penerima gratis di Google Drive sekolah:</p>',
+          '  <div class="guide-step-list" style="margin-bottom:0.9rem;">',
+          '    <div class="guide-step-item"><div class="guide-num">1</div><div>Buat <strong>Google Spreadsheet</strong> baru di Google Drive tim PIP sekolah (misalnya beri nama <em>Laporan PIP SMPN 1 Gondang</em>).</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">2</div><div>Di menu atas Spreadsheet, klik <strong>Ekstensi &rarr; Apps Script</strong>, lalu hapus semua teks kode bawaan.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">3</div><div>Klik tombol <strong>Salin Kode Code.gs</strong> di bawah ini lalu tempel ke editor Apps Script, pastikan <code>DEFAULT_TOKEN</code> cocok dengan di Pengaturan Aplikasi (bawaan: <code>PIP-SMPN1-2026</code>), lalu Simpan.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">4</div><div>Klik <strong>Terapkan (Deploy) &rarr; Deployment Baru &rarr; Aplikasi Web (Web App)</strong>. Atur <em>Jalankan sebagai</em> = <strong>Saya (Me)</strong> dan <em>Yang memiliki akses</em> = <strong>Siapa saja (Anyone)</strong>, lalu klik Terapkan &amp; izinkan akses Google.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">5</div><div>Salin <strong>URL Web App</strong> (berakhiran <code>/exec</code>), tempel ke menu <strong>Pengaturan &rarr; Pengaturan Cloud GAS Opsional</strong> untuk laptop operator, serta isi ke <code>gasWebhookUrl</code> di <code>src/seed-data.js</code> lalu jalankan <code>Deploy-Ke-GitHub.bat</code> agar HP seluruh siswa otomatis terhubung.</div></div>',
+          '  </div>',
+          '  <div class="btn-row" style="margin-bottom:0.75rem;">',
+          '    <button type="button" class="btn btn-emerald" id="guide-copy-gas-code">Salin Kode Code.gs</button>',
+          '    <button type="button" class="btn btn-blue" id="guide-download-gas-code">Unduh File Code.gs</button>',
+          '    <button type="button" class="btn" id="guide-go-settings">Buka Pengaturan Sekolah &rarr;</button>',
+          '  </div>',
+          '  <pre class="code-box" id="guide-gas-preview">Memuat isi file gas-receiver/Code.gs...</pre>',
+          '</div>'
+        ].join('');
+
+  mainEl.innerHTML = [
+    '<div class="page-head">',
+    '  <div>',
+    '    <h1>Pusat Petunjuk Penggunaan Aplikasi SIM-PIP</h1>',
+    '    <p>Panduan langkah demi langkah untuk Siswa/Orang Tua, Operator Sekolah, dan Pengaturan Cloud Gratis.</p>',
+    '  </div>',
+    '</div>',
+    '<div class="modal-tabs" style="margin-bottom:0.9rem;">',
+    '  <button type="button" class="modal-tab ', tab === 'siswa' ? 'active' : '', '" data-ptab="siswa">1. Untuk Siswa &amp; Orang Tua</button>',
+    isStudentMode ? '' : '  <button type="button" class="modal-tab ' + (tab === 'operator' ? 'active' : '') + '" data-ptab="operator">2. Untuk Operator / Tim PIP</button>',
+    isStudentMode ? '' : '  <button type="button" class="modal-tab ' + (tab === 'cloud' ? 'active' : '') + '" data-ptab="cloud">3. Aktifkan Server Online (Google Apps Script)</button>',
+    '</div>',
+    tabContentHtml
+  ].join('');
+
+  mainEl.querySelectorAll('[data-ptab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.petunjukTab = b.dataset.ptab;
+      renderPetunjukView();
+    });
+  });
+
+  const goPortal = document.getElementById('guide-go-portal');
+  if (goPortal) goPortal.addEventListener('click', () => setActiveTab('lapor'));
+
+  const goSiswa = document.getElementById('guide-go-siswa');
+  if (goSiswa) goSiswa.addEventListener('click', () => setActiveTab('siswa'));
+
+  const goSettings = document.getElementById('guide-go-settings');
+  if (goSettings) goSettings.addEventListener('click', () => setActiveTab('pengaturan'));
+
+  const copyUrlBtn = document.getElementById('guide-copy-portal-url');
+  if (copyUrlBtn) {
+    copyUrlBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(portalUrl);
+        showToast('Tautan Portal Siswa global berhasil disalin!');
+      } catch {
+        window.prompt('Salin tautan Portal Siswa:', portalUrl);
+      }
+    });
+  }
+
+  if (tab === 'cloud') {
+    const preEl = document.getElementById('guide-gas-preview');
+    let gasSourceText = '';
+    fetch('./gas-receiver/Code.gs')
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error('File Code.gs tidak ditemukan'))))
+      .then((txt) => {
+        gasSourceText = txt;
+        if (preEl) preEl.textContent = txt;
+      })
+      .catch((err) => {
+        if (preEl) preEl.textContent = 'Gagal memuat ./gas-receiver/Code.gs: ' + err.message;
+      });
+
+    const copyGasBtn = document.getElementById('guide-copy-gas-code');
+    if (copyGasBtn) {
+      copyGasBtn.addEventListener('click', async () => {
+        try {
+          if (!gasSourceText) {
+            const res = await fetch('./gas-receiver/Code.gs');
+            gasSourceText = await res.text();
+          }
+          await navigator.clipboard.writeText(gasSourceText);
+          showToast('Kode gas-receiver/Code.gs disalin ke clipboard!');
+        } catch (err) {
+          showToast('Gagal menyalin: ' + err.message, true);
+        }
+      });
+    }
+
+    const dlGasBtn = document.getElementById('guide-download-gas-code');
+    if (dlGasBtn) {
+      dlGasBtn.addEventListener('click', async () => {
+        try {
+          if (!gasSourceText) {
+            const res = await fetch('./gas-receiver/Code.gs');
+            gasSourceText = await res.text();
+          }
+          const blob = new Blob([gasSourceText], { type: 'text/plain;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'Code.gs';
+          a.click();
+          showToast('File Code.gs berhasil diunduh.');
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
+  }
+}
+
+// =========================================================================
+// TAB: PENGATURAN SEKOLAH & PANDUAN INSTALL MULTI-DEVICE PWA
+// =========================================================================
+
+function renderPengaturanView() {
+  queueMicrotask(() => {
+    const saveCloudBtn = document.getElementById('btn-save-cloud-wa');
+    const copyPortalBtn = document.getElementById('btn-copy-portal-url');
+    const testGasBtn = document.getElementById('btn-test-gas');
+    const openCloudGuideBtn = document.getElementById('btn-open-cloud-guide');
+
+    if (saveCloudBtn) {
+      saveCloudBtn.addEventListener('click', async () => {
+        const update = {
+          waPetugasIlyas: (document.getElementById('cfg-wa-ilyas')?.value || '').trim(),
+          waPetugasAuliya: (document.getElementById('cfg-wa-auliya')?.value || '').trim(),
+          waPetugasRika: (document.getElementById('cfg-wa-rika')?.value || '').trim(),
+          gasWebhookUrl: (document.getElementById('cfg-gas-url')?.value || '').trim(),
+          gasToken: (document.getElementById('cfg-gas-token')?.value || '').trim()
+        };
+        await saveProfil(update);
+        showToast('Konfigurasi Portal Siswa, WA Petugas & Cloud tersimpan.');
+      });
+    }
+    if (copyPortalBtn) {
+      copyPortalBtn.addEventListener('click', async () => {
+        const url = buildStudentPortalUrl('');
+        try {
+          await navigator.clipboard.writeText(url);
+          showToast('Link Portal Siswa disalin! Bagikan ke grup WA siswa/orang tua.');
+        } catch {
+          window.prompt('Salin tautan Portal Lapor Siswa berikut:', url);
+        }
+      });
+    }
+    if (testGasBtn) {
+      testGasBtn.addEventListener('click', async () => {
+        const gasUrl = (document.getElementById('cfg-gas-url')?.value || '').trim();
+        const gasToken = (document.getElementById('cfg-gas-token')?.value || '').trim();
+        if (!gasUrl) {
+          showToast('Isi URL Web App Google Apps Script terlebih dahulu.', true);
+          return;
+        }
+        try {
+          testGasBtn.disabled = true;
+          testGasBtn.textContent = 'Menguji...';
+          const sep = gasUrl.includes('?') ? '&' : '?';
+          const res = await fetch(gasUrl + sep + 'action=list&token=' + encodeURIComponent(gasToken));
+          const json = await res.json();
+          if (!json.ok) throw new Error(json.error || 'Token tidak cocok');
+          const totalCloud = Array.isArray(json.items) ? json.items.length : 0;
+          showToast('Koneksi Cloud GAS OK! Ditemukan ' + totalCloud + ' laporan tersimpan.');
+        } catch (err) {
+          showToast('Gagal terhubung ke GAS: ' + err.message, true);
+        } finally {
+          testGasBtn.disabled = false;
+          testGasBtn.textContent = 'Uji Koneksi Cloud';
+        }
+      });
+    }
+    if (openCloudGuideBtn) {
+      openCloudGuideBtn.addEventListener('click', () => {
+        state.petunjukTab = 'cloud';
+        setActiveTab('petunjuk');
+      });
+    }
+  });
+  const p = getCache().profil;
+  mainEl.innerHTML = [
+    '<div class="page-head"><div><h1>Pengaturan Sekolah, Kop Surat &amp; Install Aplikasi Multi-Device</h1><p>Ubah data kepala sekolah, nomor surat, tahun pelajaran, serta cara pasang di HP &amp; Laptop.</p></div></div>',
+    '<div class="grid-2">',
+    '  <form id="form-profil" class="card">',
+    '    <div class="card-title">Identitas Sekolah &amp; Pejabat Penandatangan</div>',
+    '    <div class="field-grid">',
+    '      <div class="field"><label>Nama Sekolah (Kop)</label><input class="input" name="namaSekolah" value="', esc(p.namaSekolah), '"></div>',
+    '      <div class="field"><label>Nomenklatur Singkat</label><input class="input" name="nomenklatur" value="', esc(p.nomenklatur), '"></div>',
+    '      <div class="field"><label>NPSN</label><input class="input" name="npsn" value="', esc(p.npsn), '"></div>',
+    '      <div class="field"><label>Tahun Pelajaran</label><input class="input" name="tahunPelajaran" value="', esc(p.tahunPelajaran), '"></div>',
+    '      <div class="field"><label>Kepala Sekolah / Plt. (Surat PIP)</label><input class="input" name="kepalaSekolah" value="', esc(p.kepalaSekolah), '"></div>',
+    '      <div class="field"><label>NIP Kepala / Plt.</label><input class="input" name="nipKepalaSekolah" value="', esc(p.nipKepalaSekolah), '"></div>',
+    '      <div class="field"><label>Jabatan Lengkap</label><input class="input" name="jabatanKepala" value="', esc(p.jabatanKepala), '"></div>',
+    '      <div class="field"><label>Jabatan Singkat (Blok TTD)</label><input class="input" name="jabatanSingkat" value="', esc(p.jabatanSingkat), '"></div>',
+    '      <div class="field"><label>No. Surat Keterangan / Pemberitahuan</label><input class="input" name="noSuratKet" value="', esc(p.noSuratKet), '"></div>',
+    '      <div class="field"><label>Tanggal Surat Keterangan / Pemberitahuan</label><input class="input" name="tglSuratKet" value="', esc(p.tglSuratKet), '"></div>',
+    '      <div class="field"><label>No. Surat SK Nominasi</label><input class="input" name="noSuratNom" value="', esc(p.noSuratNom), '"></div>',
+    '      <div class="field"><label>Tanggal Surat SK Nominasi</label><input class="input" name="tglSuratNom" value="', esc(p.tglSuratNom), '"></div>',
+    '      <div class="field"><label>Unit Bank Penyalur</label><input class="input" name="namaBankUker" value="', esc(p.namaBankUker), '"></div>',
+    '      <div class="field"><label>Petugas Pengumpul Berkas</label><input class="input" name="petugasPenyerahan" value="', esc(p.petugasPenyerahan), '"></div>',
+    '    </div>',
+    '    <div class="btn-row" style="margin-top:0.9rem;"><button class="btn btn-emerald" type="submit">Simpan Pengaturan Sekolah</button></div>',
+    '  </form>',
+    '  <hr style="margin:1.15rem 0; border:none; border-top:1px solid #e2e8f0;">',
+    '  <h3 style="margin:0 0 0.65rem; font-size:0.98rem; color:var(--navy);">Pengaturan Portal Lapor Siswa, WA Petugas &amp; Server Cloud (Google Apps Script Opsional)</h3>',
+    '  <div class="field-grid">',
+    '    <div class="field"><label>No. WA Pak Ilyas (628...)</label><input class="input" id="cfg-wa-ilyas" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasIlyas || ''), '"></div>',
+    '    <div class="field"><label>No. WA Bu Auliya (628...)</label><input class="input" id="cfg-wa-auliya" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasAuliya || ''), '"></div>',
+    '    <div class="field"><label>No. WA Bu Rika (628...)</label><input class="input" id="cfg-wa-rika" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasRika || ''), '"></div>',
+    '    <div class="field"><label>URL Web App Google Apps Script (Opsional)</label><input class="input" id="cfg-gas-url" placeholder="https://script.google.com/macros/s/.../exec" value="', esc(p.gasWebhookUrl || ''), '"></div>',
+    '    <div class="field"><label>Token Keamanan Cloud GAS</label><input class="input" id="cfg-gas-token" value="', esc(p.gasToken || 'PIP-SMPN1-2026'), '"></div>',
+    '  </div>',
+    '  <div class="btn-row" style="margin-top:0.85rem;">',
+    '    <button class="btn btn-emerald" type="button" id="btn-save-cloud-wa">Simpan Pengaturan Portal &amp; Cloud</button>',
+    '    <button class="btn btn-primary" type="button" id="btn-copy-portal-url">Salin Link Portal Siswa Global</button>',
+    '    <button class="btn btn-blue" type="button" id="btn-test-gas">Uji Koneksi Cloud</button>',
+    '    <button class="btn" type="button" id="btn-open-cloud-guide">Petunjuk Setup Cloud</button>',
+    '  </div>',
+
+    '  <div class="card">',
+    '    <div class="card-title">Cara Pasang Aplikasi (Install Multi-Device PWA)</div>',
+    '    <div class="alert alert-info">',
+    '      Aplikasi ini berstandar <strong>Progressive Web App (PWA)</strong>. Setelah di-deploy di GitHub Pages (HTTPS), aplikasi bisa diinstal seperti aplikasi asli tanpa Play Store:',
+    '    </div>',
+    '    <ul style="font-size:0.87rem; line-height:1.65; padding-left:1.2rem;">',
+    '      <li><strong>Windows / Mac (Chrome atau Microsoft Edge):</strong> Klik tombol <strong>Install App</strong> di pojok kanan atas aplikasi atau ikon layar berpanah di address bar browser.</li>',
+    '      <li><strong>HP Android (Chrome):</strong> Buka link GitHub Pages sekolah &rarr; ketuk titik tiga kanan atas &rarr; pilih <strong>Tambahkan ke Layar Utama / Install App</strong>.</li>',
+    '      <li><strong>iPhone / iPad (Safari):</strong> Ketuk ikon <strong>Bagikan (Share)</strong> di bawah layar &rarr; pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>',
+    '      <li><strong>Mode Offline:</strong> Setelah dibuka sekali, seluruh formulir, aset stempel, serta tombol ekspor DOCX/PDF/Excel tetap berjalan walau internet mati.</li>',
+    '    </ul>',
+    '  </div>',
+    '</div>'
+  ].join('');
+
+  document.getElementById('form-profil').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target).entries());
+    data.noSuratPemberitahuan = data.noSuratKet;
+    data.tglSuratPemberitahuan = data.tglSuratKet;
+    await saveProfil(data);
+    showToast('Pengaturan sekolah berhasil diperbarui.');
+  });
+}
+
+// =========================================================================
+// BOOTSTRAP, NAVIGATION, PWA & SERVICE WORKER
+// =========================================================================
+
+function bindGlobalNavigation() {
+  document.getElementById('btn-brand-home').addEventListener('click', () => setActiveTab('dashboard'));
+
+  document.querySelectorAll('.nav-btn[data-tab], .drawer-item[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setActiveTab(btn.dataset.tab));
+  });
+
+  btnMoreMenu.addEventListener('click', () => {
+    const isHidden = moreDrawer.classList.toggle('hidden');
+    btnMoreMenu.setAttribute('aria-expanded', String(!isHidden));
+  });
+
+  document.getElementById('btn-refresh-cache').addEventListener('click', async () => {
+    await initDatabase(true);
+    renderCurrentView();
+    showToast('Data disinkronkan ulang dari database.');
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    btnInstallPwa.classList.remove('hidden');
+  });
+
+  btnInstallPwa.addEventListener('click', async () => {
+    if (!state.deferredInstallPrompt) {
+      setActiveTab('pengaturan');
+      return;
+    }
+    state.deferredInstallPrompt.prompt();
+    const choice = await state.deferredInstallPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      showToast('Aplikasi SIM-PIP berhasil dipasang ke perangkat Anda!');
+      btnInstallPwa.classList.add('hidden');
+    }
+    state.deferredInstallPrompt = null;
+  });
+
+  if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('SW registration skipped:', err);
+    });
+  }
+}
+
+async function bootstrap() {
+  const yearEl = document.getElementById('footer-year');
+  if (yearEl) yearEl.textContent = String(new Date().getFullYear());
+  bindGlobalNavigation();
+  try {
+    await initDatabase();
+    const params = new URLSearchParams(window.location.search);
+    const modeParam = params.get('mode');
+    const nisnParam = params.get('nisn');
+    if (nisnParam) {
+      state.portalState.nisnInput = String(nisnParam).trim();
+    }
+    const hashTab = window.location.hash.replace('#', '');
+    const validTabs = ['dashboard', 'siswa', 'cetak', 'nominasi', 'nota', 'wali', 'dokumen_tim', 'sync', 'pengaturan', 'lapor', 'petunjuk'];
+    if (modeParam === 'lapor') {
+      state.activeTab = 'lapor';
+      document.body.classList.add('portal-student-mode');
+    } else if (validTabs.includes(hashTab)) {
+      state.activeTab = hashTab;
+    }
+    setActiveTab(state.activeTab);
+  } catch (err) {
+    mainEl.innerHTML = `<div class="alert alert-danger">Gagal menginisialisasi database lokal: ${esc(err.message)}</div>`;
+  }
+}
+
+bootstrap();

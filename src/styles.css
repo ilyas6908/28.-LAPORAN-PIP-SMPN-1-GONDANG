@@ -853,6 +853,71 @@ body.portal-student-mode #btn-refresh-cache {
 .app-footer-sub {
   font-size: 0.78rem;
   color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.btn-link-inline {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--navy);
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 0.18rem 0.52rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.btn-link-inline:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+/* ================= APP UPDATE NOTIFICATION BANNER ================= */
+.app-update-banner {
+  background: linear-gradient(135deg, #0f172a, #1e3a8a);
+  color: #ffffff;
+  border-bottom: 2px solid #34d399;
+  padding: 0.65rem 1rem;
+}
+
+.app-update-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.app-update-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  font-size: 0.85rem;
+  line-height: 1.38;
+}
+.app-update-text svg {
+  width: 20px;
+  height: 20px;
+  color: #34d399;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.app-update-text small {
+  display: block;
+  color: #cbd5e1;
+  font-size: 0.77rem;
+}
+
+.app-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
 }
 
 /* ================= TOAST ================= */

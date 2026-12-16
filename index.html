@@ -96,6 +96,9 @@
       </div>
     </header>
 
+    <!-- App Update Notification Banner (Hidden by default & Hidden on Print) -->
+    <div id="app-update-banner" class="app-update-banner hidden no-print" role="status" aria-live="polite"></div>
+
     <!-- Main Dynamic View Container -->
     <main id="main-content" class="main-wrap">
       <div class="loading-box">Memuat database SIM-PIP SMPN 1 Gondang...</div>
@@ -108,7 +111,10 @@
     <footer class="app-footer no-print">
       <div class="app-footer-inner">
         <span><strong>SIM-PIP SMPN 1 Gondang</strong> by <strong>Ilyas Auliya Alqarany</strong> &copy; @<span id="footer-year"></span></span>
-        <span class="app-footer-sub">Aplikasi Laporan PIP Terpadu &bull; Offline PWA &amp; GitHub Pages Ready</span>
+        <span class="app-footer-sub">
+          <span id="app-version-label">v1.5.0</span> &bull; Offline PWA &amp; GitHub Pages Ready
+          <button type="button" class="btn-link-inline" id="btn-check-update" title="Periksa pembaruan versi aplikasi terbaru">Cek Pembaruan</button>
+        </span>
       </div>
     </footer>
 

@@ -1,9 +1,10 @@
-const CACHE_NAME = 'simpip-smpn1-v1.4.0';
+const CACHE_NAME = 'simpip-smpn1-v1.5.0';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './version.json',
   './src/styles.css',
   './src/seed-data.js',
   './src/db.js',
@@ -31,7 +32,12 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
   );
-  self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -49,6 +55,15 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Always check latest version metadata from network first
+  if (url.pathname.endsWith('version.json')) {
+    event.respondWith(
+      fetch(new Request(event.request, { cache: 'no-store' }))
+        .catch(() => caches.match('./version.json'))
+    );
+    return;
+  }
 
   // Navigation & app shell: network-first with cache fallback so updates apply immediately
   if (

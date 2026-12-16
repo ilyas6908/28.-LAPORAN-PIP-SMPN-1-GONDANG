@@ -75,6 +75,8 @@ import {
   renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
+const APP_VERSION = '1.5.0';
+
 const state = {
   activeTab: 'dashboard',
   siswaQuery: { search: '', rombel: 'ALL', tahap: 'ALL', statusBerkas: 'ALL', page: 1, pageSize: 15 },
@@ -2871,6 +2873,9 @@ function renderPengaturanView() {
     '      <li><strong>iPhone / iPad (Safari):</strong> Ketuk ikon <strong>Bagikan (Share)</strong> di bawah layar &rarr; pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>',
     '      <li><strong>Mode Offline:</strong> Setelah dibuka sekali, seluruh formulir, aset stempel, serta tombol ekspor DOCX/PDF/Excel tetap berjalan walau internet mati.</li>',
     '    </ul>',
+    '    <div class="btn-row" style="margin-top:0.75rem;">',
+    '      <button type="button" class="btn btn-sm btn-blue" id="btn-check-update-settings">Cek Pembaruan Aplikasi (v', APP_VERSION, ')</button>',
+    '    </div>',
     '  </div>',
     '</div>',
 
@@ -2891,6 +2896,11 @@ function renderPengaturanView() {
     '  </div>',
     '</div>'
   ].join('');
+
+  const checkUpdateSettingsBtn = document.getElementById('btn-check-update-settings');
+  if (checkUpdateSettingsBtn) {
+    checkUpdateSettingsBtn.addEventListener('click', () => checkForAppUpdate(true));
+  }
 
   document.getElementById('form-profil').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2952,11 +2962,185 @@ function bindGlobalNavigation() {
     state.deferredInstallPrompt = null;
   });
 
-  if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').catch((err) => {
-      console.warn('SW registration skipped:', err);
+  setupServiceWorkerAndUpdates();
+}
+
+let swRegistrationRef = null;
+let pendingSwWorker = null;
+let refreshingForAppUpdate = false;
+let updateBannerNotifiedKey = '';
+let lastUpdateCheckAt = 0;
+
+function compareSemver(a, b) {
+  const pa = String(a || '0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+async function applyAppUpdateNow() {
+  const applyBtn = document.getElementById('btn-apply-app-update');
+  if (applyBtn) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = 'Memperbarui...';
+  }
+  refreshingForAppUpdate = true;
+
+  if (pendingSwWorker) {
+    try {
+      pendingSwWorker.postMessage({ type: 'SKIP_WAITING' });
+      setTimeout(() => {
+        if (refreshingForAppUpdate) window.location.reload();
+      }, 1500);
+      return;
+    } catch {}
+  }
+
+  if ('caches' in window) {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {}
+  }
+  window.location.reload();
+}
+
+function showAppUpdateBanner({ newVersion = '', notes = '', swWorker = null } = {}) {
+  if (swWorker) pendingSwWorker = swWorker;
+  const bannerEl = document.getElementById('app-update-banner');
+  if (!bannerEl) return;
+
+  const verBadge = newVersion ? 'v' + newVersion : 'Versi Baru';
+  const desc =
+    notes ||
+    'Versi baru aplikasi SIM-PIP siap dipasang. Data siswa, foto, dan agenda di perangkat tetap aman.';
+
+  bannerEl.innerHTML = [
+    '<div class="app-update-inner">',
+    '  <div class="app-update-text">',
+    '    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+    '    <div>',
+    '      <strong>Pembaruan Aplikasi Tersedia (', esc(verBadge), ')</strong>',
+    '      <small>', esc(desc), '</small>',
+    '    </div>',
+    '  </div>',
+    '  <div class="app-update-actions">',
+    '    <button type="button" class="btn btn-sm btn-emerald" id="btn-apply-app-update">Perbarui Sekarang</button>',
+    '    <button type="button" class="btn btn-sm" id="btn-dismiss-app-update">Nanti</button>',
+    '  </div>',
+    '</div>'
+  ].join('');
+  bannerEl.classList.remove('hidden');
+
+  const applyBtn = document.getElementById('btn-apply-app-update');
+  const dismissBtn = document.getElementById('btn-dismiss-app-update');
+  if (applyBtn) applyBtn.addEventListener('click', applyAppUpdateNow);
+  if (dismissBtn) {
+    dismissBtn.addEventListener('click', () => {
+      bannerEl.classList.add('hidden');
     });
   }
+
+  const key = verBadge + '|' + Boolean(swWorker);
+  if (updateBannerNotifiedKey !== key) {
+    updateBannerNotifiedKey = key;
+    showToast('Pembaruan aplikasi ' + verBadge + ' tersedia! Klik "Perbarui Sekarang".');
+  }
+}
+
+async function checkForAppUpdate(manual = false) {
+  lastUpdateCheckAt = Date.now();
+  if (swRegistrationRef && typeof swRegistrationRef.update === 'function') {
+    try {
+      await swRegistrationRef.update();
+    } catch {}
+  }
+
+  let remoteData = null;
+  if (window.location.protocol !== 'file:') {
+    try {
+      const res = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+      if (res.ok) remoteData = await res.json();
+    } catch {}
+  }
+
+  if (remoteData && remoteData.version && compareSemver(remoteData.version, APP_VERSION) > 0) {
+    showAppUpdateBanner({
+      newVersion: remoteData.version,
+      notes: remoteData.notes || ''
+    });
+    return true;
+  }
+
+  const waiting = pendingSwWorker || (swRegistrationRef && swRegistrationRef.waiting);
+  if (waiting) {
+    showAppUpdateBanner({
+      newVersion: remoteData && remoteData.version ? remoteData.version : '',
+      notes: remoteData && remoteData.notes ? remoteData.notes : '',
+      swWorker: waiting
+    });
+    return true;
+  }
+
+  if (manual) {
+    showToast('Aplikasi SIM-PIP sudah menggunakan versi terbaru (v' + APP_VERSION + ').');
+  }
+  return false;
+}
+
+function setupServiceWorkerAndUpdates() {
+  const checkBtn = document.getElementById('btn-check-update');
+  if (checkBtn) {
+    checkBtn.addEventListener('click', () => checkForAppUpdate(true));
+  }
+
+  const verEl = document.getElementById('app-version-label');
+  if (verEl) verEl.textContent = 'v' + APP_VERSION;
+
+  if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshingForAppUpdate) {
+        refreshingForAppUpdate = false;
+        window.location.reload();
+      }
+    });
+
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => {
+        swRegistrationRef = reg;
+        if (reg.waiting) {
+          showAppUpdateBanner({ swWorker: reg.waiting });
+        }
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              showAppUpdateBanner({ swWorker: newWorker });
+            }
+          });
+        });
+      })
+      .catch((err) => {
+        console.warn('SW registration skipped:', err);
+      });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastUpdateCheckAt > 300000) {
+      checkForAppUpdate(false);
+    }
+  });
+  window.addEventListener('online', () => {
+    checkForAppUpdate(false);
+  });
 }
 
 function maybeNotifyUpcomingAgendas(forceCheck = false) {
@@ -3001,6 +3185,9 @@ async function bootstrap() {
     }
     setActiveTab(state.activeTab);
     maybeNotifyUpcomingAgendas(true);
+    setTimeout(() => {
+      checkForAppUpdate(false);
+    }, 1200);
 
     const prof = getCache().profil || {};
     if (String(prof.gasWebhookUrl || '').trim()) {

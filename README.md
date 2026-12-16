@@ -36,7 +36,7 @@ Aplikasi Web Modern (**PWA Multi-Device & Offline-Ready**) yang dirancang untuk 
 ### Opsi A — Upload Lewat Web GitHub dari `FOLDER-KHUSUS-GITHUB` (Tanpa Terminal)
 1. Buat repository baru di [github.com/new](https://github.com/new) (misal nama: `laporan-pip-smpn1-gondang`, pilih **Public**).
 2. Klik **uploading an existing file**, lalu buka folder **`FOLDER-KHUSUS-GITHUB/`**, pilih semua isinya (`Ctrl+A`), dan seret (*drag & drop*) ke GitHub:
-   - Sudah tersusun bersih tanpa file `.xlsb` lama maupun `~$*` (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `.gitignore`, `README.md`, `SIM-PIP-SMPN1-.md`, `src/`, `vendor/`, `assets/`, `gas-receiver/`, dan `.github/`).
+   - File: `index.html`, `manifest.webmanifest`, `version.json`, `sw.js`, `.nojekyll`, `.gitignore`, `README.md`, `SIM-PIP-SMPN1-.md`, `src/`, `vendor/`, `assets/`, `gas-receiver/`, dan `.github/`
    *(Setiap ada pembaruan aplikasi, jalankan **`Sync-Folder-GitHub.bat`** agar isi `FOLDER-KHUSUS-GITHUB/` selalu mutakhir).*
 3. Commit ke branch `main`.
 4. Buka tab **Settings → Pages** di repository GitHub Anda:
@@ -48,7 +48,7 @@ Aplikasi Web Modern (**PWA Multi-Device & Offline-Ready**) yang dirancang untuk 
 Setelah repository terhubung pertama kali, setiap ada perubahan kode Anda cukup klik dua kali **`Deploy-Ke-GitHub.bat`** (atau jalankan perintah berikut):
 ```bash
 git init
-git add index.html manifest.webmanifest sw.js .nojekyll .gitignore README.md prd.md ZettBOT.md revisi.md SIM-PIP-SMPN1-.md Buka-Aplikasi-Lokal.bat Deploy-Ke-GitHub.bat src vendor assets gas-receiver FOLDER-KHUSUS-GAS .github
+git add index.html manifest.webmanifest version.json sw.js .nojekyll .gitignore README.md prd.md ZettBOT.md revisi.md SIM-PIP-SMPN1-.md Buka-Aplikasi-Lokal.bat Deploy-Ke-GitHub.bat Sync-Folder-GitHub.bat src vendor assets gas-receiver FOLDER-KHUSUS-GAS .github
 git commit -m "Deploy SIM-PIP SMPN 1 Gondang PWA"
 git branch -M main
 git remote add origin https://github.com/USERNAME/REPO-NAME.git

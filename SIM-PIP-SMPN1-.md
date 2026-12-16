@@ -1,11 +1,11 @@
-# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.4.0`)
+# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.5.0`)
 
 Dokumen ini adalah panduan lengkap untuk menjalankan, mempublikasikan (**Deploy**), menghubungkan penyimpanan online **Google Apps Script (GAS)**, serta mengakses aplikasi **SIM-PIP SMPN 1 Gondang** di laptop operator maupun HP siswa/orang tua.
 
 ---
 
 ## 1. Struktur File & Folder Penting
-- `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll` — Halaman utama aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.4.0`).
+- `index.html`, `manifest.webmanifest`, `version.json`, `sw.js`, `.nojekyll` — Halaman utama & metadata versi aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.5.0`).
 - `src/`, `vendor/`, `assets/` — Kode sumber aplikasi, library ekspor offline (PDF, DOCX, Excel, ZIP), logo, dan stempel.
 - `FOLDER-KHUSUS-GAS/` — **Folder khusus yang mudah diakses** berisi file Google Apps Script siap pakai:
   - `Code.gs` — Kode server penerima Google Apps Script
@@ -116,7 +116,7 @@ Jika ingin tombol **"Kirim Langsung Online ke Sekolah"** aktif untuk seluruh sis
 ---
 
 ## 6. Pemecahan Masalah Umum (*Troubleshooting*)
-- **Tampilan di browser/HP masih versi lama setelah deploy ke GitHub:** Klik tombol **Refresh Cache** pada menu atas aplikasi atau lakukan *Hard Reload* (`Ctrl + Shift + R`).
+- **Tampilan di browser/HP masih versi lama setelah deploy ke GitHub:** Saat versi baru (`version.json` / `sw.js`) terbit, aplikasi memunculkan **Banner & Toast Notifikasi Pembaruan** dengan tombol **Perbarui Sekarang**; Anda juga bisa klik tombol **Cek Pembaruan** di Footer bawah atau tab **Pengaturan**. Data di perangkat (IndexedDB) tetap aman saat memperbarui.
 - **Port `4173` gagal dibuka di `Buka-Aplikasi-Lokal.bat`:** Tutup jendela Command Prompt `SIM-PIP` sebelumnya yang masih berjalan agar tidak bentrok port.
 - **Error `"Token keamanan tidak valid"` saat mengirim/menarik laporan Cloud:** Pastikan `gasToken` di menu **Pengaturan** (dan `src/seed-data.js`) sama persis dengan `DEFAULT_TOKEN` / `SIMPIP_TOKEN` di Google Apps Script (`PIP-SMPN1-2026`).
 - **Error izin saat siswa klik Kirim Online di GAS:** Pastikan saat *Deploy Web App* opsi **Who has access** dipilih **Siapa saja (*Anyone*)** dan **Execute as** dipilih **Saya (*Me*)**.

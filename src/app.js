@@ -77,7 +77,7 @@ import {
   renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 
 const state = {
   activeTab: 'dashboard',

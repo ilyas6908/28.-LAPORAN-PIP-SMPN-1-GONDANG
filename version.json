@@ -1,5 +1,5 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.1",
   "releasedAt": "2026-12-16",
-  "notes": "Gerbang Login PIN Tim Pengelola PIP (default aman ke Portal Siswa untuk publik + form Ubah PIN di Pengaturan setelah login)."
+  "notes": "URL Cloud GAS & nomor WhatsApp petugas PIP (Pak Ilyas, Bu Auliya, Bu Rika) sudah aktif bawaan tanpa perlu setting ulang di HP siswa."
 }

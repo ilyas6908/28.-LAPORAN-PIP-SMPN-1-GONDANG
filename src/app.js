@@ -59,6 +59,12 @@ import {
   renderSkNominasiAktivasi,
   renderSuratPemberitahuan
 } from './templates.js';
+import {
+  getTodayIsoDate,
+  initFloatingWhatsappWidget,
+  mountCalendarGridWidget,
+  renderPartnerLogoSlider
+} from './widgets.js';
 
 const state = {
   activeTab: 'dashboard',
@@ -83,6 +89,11 @@ const state = {
   isExporting: false,
   importPreview: null,
   petunjukTab: 'siswa',
+  calendarState: {
+    year: new Date().getFullYear(),
+    month: new Date().getMonth(),
+    selectedIso: getTodayIsoDate()
+  },
   portalState: {
     verifiedStudentId: null,
     nisnInput: '',
@@ -406,21 +417,33 @@ function renderDashboardView() {
     '  </div>',
 
     '  <div class="card">',
-    '    <div class="card-title">Saran Presisi Kertas (A4 / F4 &mdash; Portrait &amp; Landscape)</div>',
-    '    <div class="table-wrap">',
-    '      <table class="data-table">',
-    '        <thead><tr><th>Dokumen</th><th>Saran Terbaik</th><th>Alasan Teknis</th></tr></thead>',
-    '        <tbody>',
-    '          <tr><td><strong>Surat Keterangan PIP</strong></td><td><span class="badge badge-blue">A4 Portrait</span></td><td>Pas 1 halaman tanpa memotong stempel &amp; TTD kepala sekolah.</td></tr>',
-    '          <tr><td><strong>Surat Pemberitahuan Ortu</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Memuat kop, rincian rekening, infografik, &amp; slip potong bawah secara lega.</td></tr>',
-    '          <tr><td><strong>Form Dana + Foto + Berkas</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Berkas 1 halaman (KTP Bapak-Ibu atas-bawah + KK + Akta) lebih tajam terbaca.</td></tr>',
-    '          <tr><td><strong>Daftar 55 Siswa &amp; SK Nominasi</strong></td><td><span class="badge badge-warn">F4 Landscape</span></td><td>Menampung banyak kolom (NISN, NIK, Rekening, VA, SK) tanpa font mengecil.</td></tr>',
-    '        </tbody>',
-    '      </table>',
-    '    </div>',
+    '    <div class="card-title">Kalender Agenda &amp; Pencatatan PIP <span class="badge badge-blue">Interaktif</span></div>',
+    '    <div id="dash-calendar-root"></div>',
+    '  </div>',
+    '</div>',
+
+    '<div class="card">',
+    '  <div class="card-title">Saran Presisi Kertas (A4 / F4 &mdash; Portrait &amp; Landscape)</div>',
+    '  <div class="table-wrap">',
+    '    <table class="data-table">',
+    '      <thead><tr><th>Dokumen</th><th>Saran Terbaik</th><th>Alasan Teknis</th></tr></thead>',
+    '      <tbody>',
+    '        <tr><td><strong>Surat Keterangan PIP</strong></td><td><span class="badge badge-blue">A4 Portrait</span></td><td>Pas 1 halaman tanpa memotong stempel &amp; TTD kepala sekolah.</td></tr>',
+    '        <tr><td><strong>Surat Pemberitahuan Ortu</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Memuat kop, rincian rekening, infografik, &amp; slip potong bawah secara lega.</td></tr>',
+    '        <tr><td><strong>Form Dana + Foto + Berkas</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Berkas 1 halaman (KTP Bapak-Ibu atas-bawah + KK + Akta) lebih tajam terbaca.</td></tr>',
+    '        <tr><td><strong>Daftar 55 Siswa &amp; SK Nominasi</strong></td><td><span class="badge badge-warn">F4 Landscape</span></td><td>Menampung banyak kolom (NISN, NIK, Rekening, VA, SK) tanpa font mengecil.</td></tr>',
+    '      </tbody>',
+    '    </table>',
     '  </div>',
     '</div>'
   ].join('');
+
+  mountCalendarGridWidget({
+    containerEl: document.getElementById('dash-calendar-root'),
+    calState: state.calendarState,
+    cache,
+    onToast: showToast
+  });
 
   document.getElementById('dash-go-cetak').addEventListener('click', () => setActiveTab('cetak'));
   document.getElementById('dash-go-siswa').addEventListener('click', () => setActiveTab('siswa'));
@@ -2698,21 +2721,6 @@ function renderPengaturanView() {
     '    </div>',
     '    <div class="btn-row" style="margin-top:0.9rem;"><button class="btn btn-emerald" type="submit">Simpan Pengaturan Sekolah</button></div>',
     '  </form>',
-    '  <hr style="margin:1.15rem 0; border:none; border-top:1px solid #e2e8f0;">',
-    '  <h3 style="margin:0 0 0.65rem; font-size:0.98rem; color:var(--navy);">Pengaturan Portal Lapor Siswa, WA Petugas &amp; Server Cloud (Google Apps Script Opsional)</h3>',
-    '  <div class="field-grid">',
-    '    <div class="field"><label>No. WA Pak Ilyas (628...)</label><input class="input" id="cfg-wa-ilyas" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasIlyas || ''), '"></div>',
-    '    <div class="field"><label>No. WA Bu Auliya (628...)</label><input class="input" id="cfg-wa-auliya" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasAuliya || ''), '"></div>',
-    '    <div class="field"><label>No. WA Bu Rika (628...)</label><input class="input" id="cfg-wa-rika" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasRika || ''), '"></div>',
-    '    <div class="field"><label>URL Web App Google Apps Script (Opsional)</label><input class="input" id="cfg-gas-url" placeholder="https://script.google.com/macros/s/.../exec" value="', esc(p.gasWebhookUrl || ''), '"></div>',
-    '    <div class="field"><label>Token Keamanan Cloud GAS</label><input class="input" id="cfg-gas-token" value="', esc(p.gasToken || 'PIP-SMPN1-2026'), '"></div>',
-    '  </div>',
-    '  <div class="btn-row" style="margin-top:0.85rem;">',
-    '    <button class="btn btn-emerald" type="button" id="btn-save-cloud-wa">Simpan Pengaturan Portal &amp; Cloud</button>',
-    '    <button class="btn btn-primary" type="button" id="btn-copy-portal-url">Salin Link Portal Siswa Global</button>',
-    '    <button class="btn btn-blue" type="button" id="btn-test-gas">Uji Koneksi Cloud</button>',
-    '    <button class="btn" type="button" id="btn-open-cloud-guide">Petunjuk Setup Cloud</button>',
-    '  </div>',
 
     '  <div class="card">',
     '    <div class="card-title">Cara Pasang Aplikasi (Install Multi-Device PWA)</div>',
@@ -2726,6 +2734,23 @@ function renderPengaturanView() {
     '      <li><strong>Mode Offline:</strong> Setelah dibuka sekali, seluruh formulir, aset stempel, serta tombol ekspor DOCX/PDF/Excel tetap berjalan walau internet mati.</li>',
     '    </ul>',
     '  </div>',
+    '</div>',
+
+    '<div class="card">',
+    '  <div class="card-title">Pengaturan Portal Lapor Siswa, WA Petugas &amp; Server Cloud (Google Apps Script Opsional)</div>',
+    '  <div class="field-grid">',
+    '    <div class="field"><label>No. WA Pak Ilyas (628...)</label><input class="input" id="cfg-wa-ilyas" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasIlyas || ''), '"></div>',
+    '    <div class="field"><label>No. WA Bu Auliya (628...)</label><input class="input" id="cfg-wa-auliya" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasAuliya || ''), '"></div>',
+    '    <div class="field"><label>No. WA Bu Rika (628...)</label><input class="input" id="cfg-wa-rika" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasRika || ''), '"></div>',
+    '    <div class="field"><label>URL Web App Google Apps Script (Opsional)</label><input class="input" id="cfg-gas-url" placeholder="https://script.google.com/macros/s/.../exec" value="', esc(p.gasWebhookUrl || ''), '"></div>',
+    '    <div class="field"><label>Token Keamanan Cloud GAS</label><input class="input" id="cfg-gas-token" value="', esc(p.gasToken || 'PIP-SMPN1-2026'), '"></div>',
+    '  </div>',
+    '  <div class="btn-row" style="margin-top:0.85rem;">',
+    '    <button class="btn btn-emerald" type="button" id="btn-save-cloud-wa">Simpan Pengaturan Portal &amp; Cloud</button>',
+    '    <button class="btn btn-primary" type="button" id="btn-copy-portal-url">Salin Link Portal Siswa Global</button>',
+    '    <button class="btn btn-blue" type="button" id="btn-test-gas">Uji Koneksi Cloud</button>',
+    '    <button class="btn" type="button" id="btn-open-cloud-guide">Petunjuk Setup Cloud</button>',
+    '  </div>',
     '</div>'
   ].join('');
 
@@ -2735,6 +2760,7 @@ function renderPengaturanView() {
     data.noSuratPemberitahuan = data.noSuratKet;
     data.tglSuratPemberitahuan = data.tglSuratKet;
     await saveProfil(data);
+    renderPartnerLogoSlider(document.getElementById('partner-slider-root'), getCache().profil);
     showToast('Pengaturan sekolah berhasil diperbarui.');
   });
 }
@@ -2794,6 +2820,8 @@ async function bootstrap() {
   bindGlobalNavigation();
   try {
     await initDatabase();
+    renderPartnerLogoSlider(document.getElementById('partner-slider-root'), getCache().profil);
+    initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
     const params = new URLSearchParams(window.location.search);
     const modeParam = params.get('mode');
     const nisnParam = params.get('nisn');

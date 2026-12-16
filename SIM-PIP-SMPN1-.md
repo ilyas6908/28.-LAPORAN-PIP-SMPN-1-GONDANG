@@ -1,11 +1,11 @@
-# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.2.0`)
+# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.3.0`)
 
 Dokumen ini adalah panduan lengkap untuk menjalankan, mempublikasikan (**Deploy**), menghubungkan penyimpanan online **Google Apps Script (GAS)**, serta mengakses aplikasi **SIM-PIP SMPN 1 Gondang** di laptop operator maupun HP siswa/orang tua.
 
 ---
 
 ## 1. Struktur File & Folder Penting
-- `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll` — Halaman utama aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.2.0`).
+- `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll` — Halaman utama aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.3.0`).
 - `src/`, `vendor/`, `assets/` — Kode sumber aplikasi, library ekspor offline (PDF, DOCX, Excel, ZIP), logo, dan stempel.
 - `FOLDER-KHUSUS-GAS/` — **Folder khusus yang mudah diakses** berisi file Google Apps Script siap pakai:
   - `Code.gs` — Kode server penerima Google Apps Script

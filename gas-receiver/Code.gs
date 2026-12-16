@@ -5,8 +5,34 @@
  */
 
 const SHEET_NAME = 'LaporanSiswa';
+const AGENDA_SHEET_NAME = 'AgendaPIP';
 const DRIVE_ROOT_FOLDER = 'SIM-PIP-SMPN1-Lampiran';
 const DEFAULT_TOKEN = 'PIP-SMPN1-2026';
+
+// Index-based column mapping (0-based) untuk sheet AgendaPIP
+const AGENDA_COL = {
+  ID: 0,            // A
+  TANGGAL: 1,       // B
+  JUDUL: 2,         // C
+  WAKTU: 3,         // D
+  LOKASI: 4,        // E
+  AUDIENCE: 5,      // F ('all' | 'team')
+  NOTIFY_ACTIVE: 6, // G (true | false)
+  CATATAN: 7,       // H
+  UPDATED_AT: 8     // I
+};
+
+const AGENDA_HEADERS = [
+  'ID Agenda',
+  'Tanggal (YYYY-MM-DD)',
+  'Judul Agenda PIP',
+  'Waktu',
+  'Lokasi',
+  'Sasaran Pembaca',
+  'Aktifkan Notifikasi',
+  'Catatan',
+  'Terakhir Diperbarui'
+];
 
 // Index-based column mapping (0-based) agar kebal terhadap perubahan teks header di Google Sheets
 const COL = {
@@ -76,6 +102,27 @@ function setupSheetIfNeeded() {
   return sheet;
 }
 
+function setupAgendaSheetIfNeeded() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(AGENDA_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(AGENDA_SHEET_NAME);
+    sheet.getRange(1, 1, 1, AGENDA_HEADERS.length).setValues([AGENDA_HEADERS]);
+    sheet.getRange(1, 1, 1, AGENDA_HEADERS.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  const lastCol = sheet.getLastColumn();
+  if (lastCol === 0) {
+    sheet.getRange(1, 1, 1, AGENDA_HEADERS.length).setValues([AGENDA_HEADERS]);
+    sheet.getRange(1, 1, 1, AGENDA_HEADERS.length).setFontWeight('bold');
+  } else if (lastCol < AGENDA_HEADERS.length) {
+    const missing = AGENDA_HEADERS.slice(lastCol);
+    sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]);
+  }
+  return sheet;
+}
+
 function getOrCreateFolder(parent, name) {
   const it = parent.getFoldersByName(name);
   if (it.hasNext()) return it.next();
@@ -123,8 +170,33 @@ function doGet(e) {
     return jsonOut({ ok: false, error: 'Token keamanan tidak valid.' });
   }
 
-  const sheet = setupSheetIfNeeded();
   const action = params.action || 'list';
+
+  if (action === 'agendaList') {
+    const agendaSheet = setupAgendaSheetIfNeeded();
+    const lastAgendaRow = agendaSheet.getLastRow();
+    const agendaRows = lastAgendaRow > 1 ? agendaSheet.getRange(2, 1, lastAgendaRow - 1, AGENDA_HEADERS.length).getValues() : [];
+    const agendas = agendaRows.map(function (r) {
+      var rawDate = r[AGENDA_COL.TANGGAL];
+      var isoDate = rawDate instanceof Date
+        ? Utilities.formatDate(rawDate, Session.getScriptTimeZone(), 'yyyy-MM-dd')
+        : String(rawDate || '');
+      return {
+        id: String(r[AGENDA_COL.ID] || ''),
+        tanggal: isoDate,
+        judul: String(r[AGENDA_COL.JUDUL] || ''),
+        waktu: String(r[AGENDA_COL.WAKTU] || ''),
+        lokasi: String(r[AGENDA_COL.LOKASI] || ''),
+        audience: String(r[AGENDA_COL.AUDIENCE] || 'all'),
+        notifyActive: String(r[AGENDA_COL.NOTIFY_ACTIVE]) !== 'false' && r[AGENDA_COL.NOTIFY_ACTIVE] !== false,
+        catatan: String(r[AGENDA_COL.CATATAN] || ''),
+        updatedAt: String(r[AGENDA_COL.UPDATED_AT] || '')
+      };
+    }).filter(function (a) { return a.id && a.judul; });
+    return jsonOut({ ok: true, items: agendas });
+  }
+
+  const sheet = setupSheetIfNeeded();
   const lastRow = sheet.getLastRow();
   const rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues() : [];
 
@@ -192,6 +264,62 @@ function doPost(e) {
     if (String(body.token || '') !== getConfiguredToken()) {
       return jsonOut({ ok: false, error: 'Token keamanan tidak valid.' });
     }
+
+    if (body.action === 'saveAgenda' && body.agenda) {
+      const aSheet = setupAgendaSheetIfNeeded();
+      const ag = body.agenda;
+      const agId = String(ag.id || '');
+      const agJudul = String(ag.judul || '').trim();
+      const agTanggal = String(ag.tanggal || '').trim();
+      if (!agId || !agJudul || !agTanggal) {
+        return jsonOut({ ok: false, error: 'ID, Judul, dan Tanggal agenda wajib diisi.' });
+      }
+      const nowAgIso = new Date().toISOString();
+      const agRow = [
+        agId,
+        agTanggal,
+        agJudul,
+        String(ag.waktu || ''),
+        String(ag.lokasi || ''),
+        ag.audience === 'team' ? 'team' : 'all',
+        ag.notifyActive !== false ? 'true' : 'false',
+        String(ag.catatan || ''),
+        nowAgIso
+      ];
+      const aLast = aSheet.getLastRow();
+      var foundAgRow = -1;
+      if (aLast > 1) {
+        var existingAgRows = aSheet.getRange(2, 1, aLast - 1, AGENDA_HEADERS.length).getValues();
+        for (var j = 0; j < existingAgRows.length; j++) {
+          if (String(existingAgRows[j][AGENDA_COL.ID]) === agId) {
+            foundAgRow = j + 2;
+            break;
+          }
+        }
+      }
+      if (foundAgRow > 0) {
+        aSheet.getRange(foundAgRow, 1, 1, AGENDA_HEADERS.length).setValues([agRow]);
+      } else {
+        aSheet.appendRow(agRow);
+      }
+      return jsonOut({ ok: true, message: 'Agenda PIP tersimpan di Cloud Sekolah.', id: agId, updatedAt: nowAgIso });
+    }
+
+    if (body.action === 'deleteAgenda' && body.id) {
+      const aSheet = setupAgendaSheetIfNeeded();
+      const targetId = String(body.id);
+      const aLast = aSheet.getLastRow();
+      if (aLast > 1) {
+        var existingRows = aSheet.getRange(2, 1, aLast - 1, 1).getValues();
+        for (var k = existingRows.length - 1; k >= 0; k--) {
+          if (String(existingRows[k][0]) === targetId) {
+            aSheet.deleteRow(k + 2);
+          }
+        }
+      }
+      return jsonOut({ ok: true, message: 'Agenda PIP dihapus dari Cloud Sekolah.', id: targetId });
+    }
+
     if (body.action !== 'submitReport' || !body.payload || !body.payload.student) {
       return jsonOut({ ok: false, error: 'Payload laporan siswa tidak lengkap.' });
     }

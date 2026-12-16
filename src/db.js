@@ -1,7 +1,7 @@
-import { DEFAULT_PROFIL_SEKOLAH, RAW_SEED_DATA } from './seed-data.js';
+import { DEFAULT_AGENDA_PIP, DEFAULT_PROFIL_SEKOLAH, RAW_SEED_DATA } from './seed-data.js';
 
 const DB_NAME = 'SimPipSmpn1GondangDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 // Object store names intentionally contain NO underscore (_) characters
 export const STORES = {
@@ -11,7 +11,8 @@ export const STORES = {
   PENGGUNAAN: 'PenggunaanDana',
   BERKAS: 'BerkasDanFoto',
   WALI: 'DataAlihWali',
-  LOG: 'LogDokumen'
+  LOG: 'LogDokumen',
+  AGENDA: 'AgendaPIP'
 };
 
 // Client-side in-memory cache for zero-latency menu switching
@@ -23,7 +24,8 @@ const memCache = {
   penggunaanMap: null,
   berkasMap: null,
   waliList: null,
-  logList: null
+  logList: null,
+  agendaList: null
 };
 
 let dbPromise = null;
@@ -54,6 +56,9 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains(STORES.LOG)) {
         db.createObjectStore(STORES.LOG, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.AGENDA)) {
+        db.createObjectStore(STORES.AGENDA, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -220,6 +225,21 @@ function normalizeWaliRow(raw, idx) {
   };
 }
 
+function normalizeAgendaRow(raw = {}) {
+  return {
+    id: String(raw.id || ''),
+    tanggal: normalizeDob(raw.tanggal) || '',
+    judul: String(raw.judul || '').trim(),
+    waktu: String(raw.waktu || '').trim(),
+    lokasi: String(raw.lokasi || '').trim(),
+    audience: raw.audience === 'team' ? 'team' : 'all',
+    notifyActive: raw.notifyActive !== false && String(raw.notifyActive) !== 'false',
+    catatan: String(raw.catatan || '').trim(),
+    cloudSynced: Boolean(raw.cloudSynced),
+    updatedAt: raw.updatedAt || new Date().toISOString()
+  };
+}
+
 /**
  * Generates an incremental sequential unique ID in format PREFIX-YYYYMM-XXX
  * using MAX + 1 over existing period entries to prevent collisions after deletion.
@@ -244,14 +264,15 @@ export function generateNextCode(prefix, existingList = [], field = 'kodeLaporan
 export async function initDatabase(forceRefresh = false) {
   if (memCache.initialized && !forceRefresh) return memCache;
 
-  const [profiles, penerima, nominasi, penggunaanList, berkasList, waliList, logList] = await Promise.all([
+  const [profiles, penerima, nominasi, penggunaanList, berkasList, waliList, logList, agendaListRaw] = await Promise.all([
     txGetAll(STORES.PROFIL),
     txGetAll(STORES.PENERIMA),
     txGetAll(STORES.NOMINASI),
     txGetAll(STORES.PENGGUNAAN),
     txGetAll(STORES.BERKAS),
     txGetAll(STORES.WALI),
-    txGetAll(STORES.LOG)
+    txGetAll(STORES.LOG),
+    txGetAll(STORES.AGENDA)
   ]);
 
   let profil = profiles.find((p) => p.id === 'default');
@@ -292,6 +313,15 @@ export async function initDatabase(forceRefresh = false) {
   }
   finalWali.sort((a, b) => a.noUrut - b.noUrut);
 
+  let finalAgenda = (agendaListRaw || []).map((a) => normalizeAgendaRow(a)).filter((a) => a.id && a.judul);
+  if (!finalAgenda.length && Array.isArray(DEFAULT_AGENDA_PIP) && DEFAULT_AGENDA_PIP.length) {
+    finalAgenda = DEFAULT_AGENDA_PIP.map((a, idx) =>
+      normalizeAgendaRow({ ...a, id: a.id || generateNextCode('AGD', [], 'id').replace(/\d{3}$/, String(idx + 1).padStart(3, '0')) })
+    );
+    await txPutMany(STORES.AGENDA, finalAgenda, false);
+  }
+  finalAgenda.sort((a, b) => (a.tanggal || '').localeCompare(b.tanggal || '') || (a.waktu || '').localeCompare(b.waktu || ''));
+
   memCache.profil = profil;
   memCache.penerima = finalPenerima;
   memCache.nominasi = finalNominasi;
@@ -299,6 +329,7 @@ export async function initDatabase(forceRefresh = false) {
   memCache.berkasMap = new Map(berkasList.map((b) => [b.siswaId, b]));
   memCache.waliList = finalWali;
   memCache.logList = logList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  memCache.agendaList = finalAgenda;
   memCache.initialized = true;
 
   return memCache;
@@ -739,7 +770,8 @@ export function buildFullBackupJson() {
     nominasi: memCache.nominasi,
     penggunaan: Array.from(memCache.penggunaanMap.values()),
     berkas: Array.from(memCache.berkasMap.values()),
-    wali: memCache.waliList
+    wali: memCache.waliList,
+    agenda: memCache.agendaList || []
   };
 }
 
@@ -794,6 +826,11 @@ export async function importBackupJson(payload, mode = 'merge') {
       await txPutMany(STORES.WALI, payload.wali, true);
       memCache.waliList = payload.wali;
     }
+    if (Array.isArray(payload.agenda)) {
+      const normalizedAgenda = payload.agenda.map((a) => normalizeAgendaRow(a)).filter((a) => a.id && a.judul);
+      await txPutMany(STORES.AGENDA, normalizedAgenda, true);
+      memCache.agendaList = normalizedAgenda.sort((a, b) => (a.tanggal || '').localeCompare(b.tanggal || ''));
+    }
     return { mode: 'replace', count: (payload.penerima || []).length };
   }
 
@@ -834,6 +871,17 @@ export async function importBackupJson(payload, mode = 'merge') {
       }
     }
   }
+  if (Array.isArray(payload.agenda)) {
+    for (const a of payload.agenda) {
+      const norm = normalizeAgendaRow(a);
+      if (!norm.id || !norm.judul) continue;
+      const cur = (memCache.agendaList || []).find((x) => x.id === norm.id);
+      if (!cur || (norm.updatedAt && (!cur.updatedAt || norm.updatedAt >= cur.updatedAt))) {
+        await saveAgenda(norm);
+        updated++;
+      }
+    }
+  }
   return { mode: 'merge', count: updated };
 }
 
@@ -845,6 +893,7 @@ export async function resetAllToDefaultSeed() {
   await txPutMany(STORES.WALI, RAW_SEED_DATA.data_wali.map((r, i) => normalizeWaliRow(r, i)), true);
   await txPutMany(STORES.PENGGUNAAN, [], true);
   await txPutMany(STORES.BERKAS, [], true);
+  await txPutMany(STORES.AGENDA, [], true);
   memCache.initialized = false;
   return initDatabase(true);
 }
@@ -941,4 +990,110 @@ export async function pullReportsFromGasCloud(gasUrl, gasToken, onProgress) {
     }
   }
   return { totalCloud: entries.length, pulled };
+}
+
+// =========================================================================
+// AGENDA KEGIATAN PIP (CRUD LOKAL INDEXEDDB + SINKRONISASI CLOUD GAS)
+// =========================================================================
+
+export function getAllAgendas() {
+  return memCache.agendaList || [];
+}
+
+export function getUpcomingAgendas({ includeTeamOnly = true, maxDaysAhead = 30 } = {}) {
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const limitDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + maxDaysAhead);
+  const maxIso = `${limitDate.getFullYear()}-${String(limitDate.getMonth() + 1).padStart(2, '0')}-${String(limitDate.getDate()).padStart(2, '0')}`;
+
+  return (memCache.agendaList || [])
+    .filter((a) => {
+      if (!includeTeamOnly && a.audience === 'team') return false;
+      if (!a.tanggal) return false;
+      return a.tanggal >= todayIso && a.tanggal <= maxIso;
+    })
+    .sort((a, b) => (a.tanggal || '').localeCompare(b.tanggal || '') || (a.waktu || '').localeCompare(b.waktu || ''));
+}
+
+export async function saveAgenda(agendaData) {
+  const list = memCache.agendaList || [];
+  const nextId = agendaData.id || generateNextCode('AGD', list, 'id');
+  const record = normalizeAgendaRow({
+    ...agendaData,
+    id: nextId,
+    updatedAt: new Date().toISOString()
+  });
+  if (!record.judul) throw new Error('Judul agenda wajib diisi.');
+  if (!record.tanggal) throw new Error('Tanggal agenda wajib dipilih.');
+  await txPut(STORES.AGENDA, record);
+  const idx = list.findIndex((a) => a.id === record.id);
+  if (idx >= 0) list[idx] = record;
+  else list.push(record);
+  list.sort((a, b) => (a.tanggal || '').localeCompare(b.tanggal || '') || (a.waktu || '').localeCompare(b.waktu || ''));
+  memCache.agendaList = list;
+  return record;
+}
+
+export async function deleteAgenda(id) {
+  await txDelete(STORES.AGENDA, id);
+  memCache.agendaList = (memCache.agendaList || []).filter((a) => a.id !== id);
+}
+
+export async function pushAgendaToGasCloud(gasUrl, gasToken, agendaRecord) {
+  const url = String(gasUrl || '').trim();
+  if (!url) return { ok: false, skipped: true };
+  const res = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'saveAgenda',
+      token: String(gasToken || '').trim(),
+      agenda: agendaRecord
+    })
+  });
+  if (!res.ok) throw new Error(`Gagal mengirim agenda ke Cloud (HTTP ${res.status}).`);
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || 'Server Cloud menolak simpan agenda.');
+  const synced = { ...agendaRecord, cloudSynced: true };
+  await txPut(STORES.AGENDA, synced);
+  const idx = (memCache.agendaList || []).findIndex((a) => a.id === synced.id);
+  if (idx >= 0) memCache.agendaList[idx] = synced;
+  return json;
+}
+
+export async function deleteAgendaFromGasCloud(gasUrl, gasToken, agendaId) {
+  const url = String(gasUrl || '').trim();
+  if (!url) return { ok: false, skipped: true };
+  const res = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'deleteAgenda',
+      token: String(gasToken || '').trim(),
+      id: agendaId
+    })
+  });
+  if (!res.ok) throw new Error(`Gagal menghapus agenda Cloud (HTTP ${res.status}).`);
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || 'Server Cloud menolak hapus agenda.');
+  return json;
+}
+
+export async function pullAgendasFromGasCloud(gasUrl, gasToken) {
+  const url = String(gasUrl || '').trim();
+  if (!url) return { ok: false, skipped: true, items: [] };
+  const sep = url.includes('?') ? '&' : '?';
+  const res = await fetch(`${url}${sep}action=agendaList&token=${encodeURIComponent(gasToken || '')}`);
+  if (!res.ok) throw new Error(`Gagal menarik agenda Cloud (HTTP ${res.status}).`);
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || 'Gagal membaca agenda Cloud.');
+  if (!Array.isArray(json.items)) return { ok: true, items: [] };
+
+  const cloudItems = json.items.map((a) => normalizeAgendaRow({ ...a, cloudSynced: true })).filter((a) => a.id && a.judul);
+  const cloudMap = new Map(cloudItems.map((a) => [a.id, a]));
+  const localUnsynced = (memCache.agendaList || []).filter((a) => !a.cloudSynced && !cloudMap.has(a.id));
+  const merged = [...cloudItems, ...localUnsynced].sort(
+    (a, b) => (a.tanggal || '').localeCompare(b.tanggal || '') || (a.waktu || '').localeCompare(b.waktu || '')
+  );
+  await txPutMany(STORES.AGENDA, merged, true);
+  memCache.agendaList = merged;
+  return { ok: true, items: merged, cloudCount: cloudItems.length };
 }

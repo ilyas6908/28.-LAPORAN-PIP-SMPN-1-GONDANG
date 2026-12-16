@@ -1,7 +1,14 @@
 import {
   buildFullBackupJson,
   buildStudentPackageJson,
+  deleteAgenda,
+  deleteAgendaFromGasCloud,
+  getAllAgendas,
+  getUpcomingAgendas,
+  pullAgendasFromGasCloud,
   pullReportsFromGasCloud,
+  pushAgendaToGasCloud,
+  saveAgenda,
   submitReportToGasCloud,
   verifyStudentForPortal,
   computeDashboardStats,
@@ -60,10 +67,12 @@ import {
   renderSuratPemberitahuan
 } from './templates.js';
 import {
+  buildAgendaWhatsAppUrl,
   getTodayIsoDate,
   initFloatingWhatsappWidget,
   mountCalendarGridWidget,
-  renderPartnerLogoSlider
+  renderPartnerLogoSlider,
+  renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
 const state = {
@@ -102,7 +111,8 @@ const state = {
     draftUsage: null,
     draftBerkas: null,
     lastCloudResult: null,
-    verifyError: ''
+    verifyError: '',
+    showAgendaCalendar: false
   }
 };
 
@@ -367,6 +377,11 @@ function renderDashboardView() {
   const cache = getCache();
   const stats = computeDashboardStats();
   const profil = cache.profil;
+  const upcomingAgendas = getUpcomingAgendas({ includeTeamOnly: true, maxDaysAhead: 45 });
+  const bannerHtml = renderUpcomingAgendaBannerHtml(upcomingAgendas, {
+    isStudentPortal: false,
+    gasConfigured: Boolean(String(profil.gasWebhookUrl || '').trim())
+  });
 
   mainEl.innerHTML = [
     '<div class="page-head">',
@@ -379,6 +394,8 @@ function renderDashboardView() {
     '    <button class="btn btn-primary" id="dash-go-siswa">Kelola Foto &amp; Dana Siswa</button>',
     '  </div>',
     '</div>',
+
+    bannerHtml,
 
     '<div class="stats-grid">',
     '  <div class="stat-card">',
@@ -442,7 +459,58 @@ function renderDashboardView() {
     containerEl: document.getElementById('dash-calendar-root'),
     calState: state.calendarState,
     cache,
+    editable: true,
+    includeTeamOnly: true,
+    onSaveAgenda: async (payload) => {
+      const saved = await saveAgenda(payload);
+      const prof = getCache().profil || {};
+      if (String(prof.gasWebhookUrl || '').trim()) {
+        try {
+          await pushAgendaToGasCloud(prof.gasWebhookUrl, prof.gasToken, saved);
+          showToast('Agenda "' + saved.judul + '" disimpan & disinkronkan ke Cloud Sekolah!');
+        } catch (err) {
+          showToast('Tersimpan lokal, namun gagal kirim ke Cloud: ' + err.message, true);
+        }
+      } else {
+        showToast('Agenda "' + saved.judul + '" tersimpan. Aktifkan GAS / Ekspor JSON agar tampil di HP lain.');
+      }
+      renderDashboardView();
+      return saved;
+    },
+    onDeleteAgenda: async (id) => {
+      if (!confirm('Hapus agenda kegiatan PIP ini?')) return;
+      await deleteAgenda(id);
+      const prof = getCache().profil || {};
+      if (String(prof.gasWebhookUrl || '').trim()) {
+        try {
+          await deleteAgendaFromGasCloud(prof.gasWebhookUrl, prof.gasToken, id);
+        } catch (err) {
+          showToast('Terhapus lokal, Cloud error: ' + err.message, true);
+        }
+      }
+      showToast('Agenda PIP dihapus.');
+      renderDashboardView();
+    },
+    onShareAgendaWa: (ag) => {
+      const waUrl = buildAgendaWhatsAppUrl(ag, getCache().profil);
+      window.open(waUrl, '_blank', 'noopener');
+    },
     onToast: showToast
+  });
+
+  mainEl.querySelectorAll('[data-jump-agenda-iso]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const iso = btn.dataset.jumpAgendaIso;
+      const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) {
+        state.calendarState.year = Number(m[1]);
+        state.calendarState.month = Number(m[2]) - 1;
+        state.calendarState.selectedIso = iso;
+      }
+      renderDashboardView();
+      const calEl = document.getElementById('dash-calendar-root');
+      if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   });
 
   document.getElementById('dash-go-cetak').addEventListener('click', () => setActiveTab('cetak'));
@@ -1858,6 +1926,7 @@ function renderSyncView() {
     '    <div class="btn-row" style="margin-bottom:0.75rem;">',
     '      <button class="btn btn-emerald" id="btn-export-backup">Unduh Backup Lengkap (.json)</button>',
     '      <button class="btn" id="btn-export-xlsx-sync">Unduh Rekap Excel (.xlsx)</button>',
+    '      <button class="btn" id="btn-copy-agenda-seed" title="Salin JSON agenda untuk ditanam permanen di DEFAULT_AGENDA_PIP src/seed-data.js">Salin Agenda (Static GitHub)</button>',
     '    </div>',
     '    <div class="field" style="margin-bottom:0.6rem;">',
     '      <label>Mode Saat Impor File Backup / Paket Siswa (.json)</label>',
@@ -1921,6 +1990,16 @@ function renderSyncView() {
     const payload = buildFullBackupJson();
     downloadJsonFile(payload, `Backup-SIM-PIP-${new Date().toISOString().slice(0, 10)}.json`);
     showToast('Backup JSON lengkap berhasil diunduh.');
+  });
+  document.getElementById('btn-copy-agenda-seed').addEventListener('click', async () => {
+    const agendas = getAllAgendas();
+    const snippet = 'export const DEFAULT_AGENDA_PIP = ' + JSON.stringify(agendas, null, 2) + ';';
+    try {
+      await navigator.clipboard.writeText(snippet);
+      showToast('Kode DEFAULT_AGENDA_PIP (' + agendas.length + ' agenda) disalin! Tempel ke src/seed-data.js lalu jalankan Sync-Folder-GitHub.bat.');
+    } catch {
+      window.prompt('Salin kode DEFAULT_AGENDA_PIP berikut ke src/seed-data.js:', snippet);
+    }
   });
   document.getElementById('btn-export-xlsx-sync').addEventListener('click', handleExportExcel);
 
@@ -2201,6 +2280,20 @@ function renderPortalSiswaView() {
     }
   }
 
+  const studentAgendas = getUpcomingAgendas({ includeTeamOnly: false, maxDaysAhead: 45 });
+  const portalNoticeHtml = renderUpcomingAgendaBannerHtml(studentAgendas, {
+    isStudentPortal: true,
+    gasConfigured: Boolean(String(profil.gasWebhookUrl || '').trim())
+  });
+  const portalCalendarCardHtml = ps.showAgendaCalendar
+    ? [
+        '<div class="card" id="portal-cal-card">',
+        '  <div class="card-title">Kalender Jadwal &amp; Agenda PIP Sekolah <button type="button" class="btn btn-sm" id="portal-close-cal">Tutup Kalender</button></div>',
+        '  <div id="portal-calendar-root"></div>',
+        '</div>'
+      ].join('')
+    : '';
+
   mainEl.innerHTML = [
     '<div class="portal-shell">',
     '  <div class="page-head">',
@@ -2210,13 +2303,58 @@ function renderPortalSiswaView() {
     '    </div>',
     '    <div class="btn-row">',
     headerModeBtn,
+    '      <button type="button" class="btn btn-sm btn-blue" id="portal-toggle-cal">', ps.showAgendaCalendar ? 'Sembunyikan Kalender' : 'Kalender Agenda PIP', '</button>',
     '      <button type="button" class="btn btn-sm" id="portal-open-guide">Petunjuk Pengisian</button>',
     '    </div>',
     '  </div>',
+    portalNoticeHtml,
+    portalCalendarCardHtml,
     stepsHtml,
     stepBodyHtml,
     '</div>'
   ].join('');
+
+  if (ps.showAgendaCalendar) {
+    mountCalendarGridWidget({
+      containerEl: document.getElementById('portal-calendar-root'),
+      calState: state.calendarState,
+      cache,
+      editable: false,
+      includeTeamOnly: false,
+      onToast: showToast
+    });
+    const closeCalBtn = document.getElementById('portal-close-cal');
+    if (closeCalBtn) {
+      closeCalBtn.addEventListener('click', () => {
+        ps.showAgendaCalendar = false;
+        renderPortalSiswaView();
+      });
+    }
+  }
+
+  const toggleCalBtn = document.getElementById('portal-toggle-cal');
+  if (toggleCalBtn) {
+    toggleCalBtn.addEventListener('click', () => {
+      ps.showAgendaCalendar = !ps.showAgendaCalendar;
+      renderPortalSiswaView();
+    });
+  }
+
+  mainEl.querySelectorAll('[data-jump-agenda-iso]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const iso = btn.dataset.jumpAgendaIso;
+      const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) {
+        state.calendarState.year = Number(m[1]);
+        state.calendarState.month = Number(m[2]) - 1;
+        state.calendarState.selectedIso = iso;
+      }
+      ps.showAgendaCalendar = true;
+      renderPortalSiswaView();
+      const calEl = document.getElementById('portal-cal-card');
+      if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
 
   const exitBtn = document.getElementById('portal-exit-student-mode');
   if (exitBtn) {
@@ -2783,8 +2921,15 @@ function bindGlobalNavigation() {
 
   document.getElementById('btn-refresh-cache').addEventListener('click', async () => {
     await initDatabase(true);
+    const prof = getCache().profil || {};
+    if (String(prof.gasWebhookUrl || '').trim()) {
+      try {
+        await pullAgendasFromGasCloud(prof.gasWebhookUrl, prof.gasToken);
+      } catch {}
+    }
     renderCurrentView();
-    showToast('Data disinkronkan ulang dari database.');
+    showToast('Data & agenda disinkronkan ulang.');
+    maybeNotifyUpcomingAgendas(true);
   });
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -2814,6 +2959,24 @@ function bindGlobalNavigation() {
   }
 }
 
+function maybeNotifyUpcomingAgendas(forceCheck = false) {
+  const isStudentMode = document.body.classList.contains('portal-student-mode') || state.activeTab === 'lapor';
+  const list = getUpcomingAgendas({ includeTeamOnly: !isStudentMode, maxDaysAhead: 14 }).filter(
+    (a) => a.notifyActive !== false
+  );
+  if (!list.length) return;
+  const sig = list.map((a) => a.id + ':' + (a.updatedAt || '')).join('|');
+  try {
+    if (!forceCheck && sessionStorage.getItem('simpip_agenda_notif_sig') === sig) return;
+    sessionStorage.setItem('simpip_agenda_notif_sig', sig);
+  } catch {}
+  const first = list[0];
+  const todayIso = getTodayIsoDate();
+  const prefix = first.tanggal === todayIso ? 'Agenda PIP HARI INI' : 'Jadwal PIP (' + first.tanggal + ')';
+  const extraCount = list.length > 1 ? ' (+' + (list.length - 1) + ' jadwal lainnya)' : '';
+  showToast(prefix + ': ' + first.judul + extraCount);
+}
+
 async function bootstrap() {
   const yearEl = document.getElementById('footer-year');
   if (yearEl) yearEl.textContent = String(new Date().getFullYear());
@@ -2837,6 +3000,21 @@ async function bootstrap() {
       state.activeTab = hashTab;
     }
     setActiveTab(state.activeTab);
+    maybeNotifyUpcomingAgendas(true);
+
+    const prof = getCache().profil || {};
+    if (String(prof.gasWebhookUrl || '').trim()) {
+      pullAgendasFromGasCloud(prof.gasWebhookUrl, prof.gasToken)
+        .then((res) => {
+          if (res && res.ok) {
+            if (state.activeTab === 'dashboard' || state.activeTab === 'lapor') {
+              renderCurrentView();
+            }
+            maybeNotifyUpcomingAgendas(false);
+          }
+        })
+        .catch(() => {});
+    }
   } catch (err) {
     mainEl.innerHTML = `<div class="alert alert-danger">Gagal menginisialisasi database lokal: ${esc(err.message)}</div>`;
   }

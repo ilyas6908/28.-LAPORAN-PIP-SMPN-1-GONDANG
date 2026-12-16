@@ -2923,3 +2923,5 @@ export const RAW_SEED_DATA = {
                              }
                          ]
 };
+
+export const DEFAULT_AGENDA_PIP = [];

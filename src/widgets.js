@@ -85,17 +85,33 @@ export function parseFlexibleDateToIso(raw) {
 }
 
 /**
- * Extracts real PIP schedule & submission events from local IndexedDB memory cache.
+ * Extracts real PIP schedule, custom agendas, & submission events from local IndexedDB cache.
  */
-export function collectCalendarEventsFromCache(cache) {
+export function collectCalendarEventsFromCache(cache, { includeTeamOnly = true } = {}) {
   const map = new Map();
   const pushEvent = (iso, evt) => {
     if (!iso) return;
     if (!map.has(iso)) map.set(iso, []);
     const list = map.get(iso);
-    const exists = list.some((item) => item.title === evt.title && item.kind === evt.kind);
+    const exists = !evt.isCustomAgenda && list.some((item) => item.title === evt.title && item.kind === evt.kind);
     if (!exists) list.push(evt);
   };
+
+  const agendas = (cache && cache.agendaList) || [];
+  agendas.forEach((ag) => {
+    if (!includeTeamOnly && ag.audience === 'team') return;
+    const parts = [];
+    if (ag.waktu) parts.push(ag.waktu);
+    if (ag.lokasi) parts.push(ag.lokasi);
+    if (ag.catatan) parts.push(ag.catatan);
+    pushEvent(ag.tanggal, {
+      kind: 'agenda',
+      isCustomAgenda: true,
+      agenda: ag,
+      title: ag.judul,
+      detail: parts.join(' • ') || 'Agenda kegiatan PIP terjadwal'
+    });
+  });
 
   const profil = (cache && cache.profil) || {};
   const tglKetIso = parseFlexibleDateToIso(profil.tglSuratKet);
@@ -177,11 +193,82 @@ export function collectCalendarEventsFromCache(cache) {
   return map;
 }
 
+export function buildAgendaWhatsAppUrl(agenda, profil = {}) {
+  const school = profil.nomenklatur || 'SMPN 1 Gondang';
+  const lines = [
+    '*INFO AGENDA PIP - ' + school + '*',
+    'Agenda: *' + (agenda.judul || '') + '*',
+    'Tanggal: ' + formatIndonesianFullDate(agenda.tanggal)
+  ];
+  if (agenda.waktu) lines.push('Waktu: ' + agenda.waktu);
+  if (agenda.lokasi) lines.push('Lokasi: ' + agenda.lokasi);
+  if (agenda.catatan) lines.push('Catatan: ' + agenda.catatan);
+  lines.push('Sasaran: ' + (agenda.audience === 'team' ? 'Tim Pengelola PIP' : 'Siswa, Orang Tua & Tim PIP'));
+  lines.push('Silakan cek aplikasi SIM-PIP untuk detail dan jadwal terbaru.');
+  return 'https://wa.me/?text=' + encodeURIComponent(lines.join('\n'));
+}
+
+export function renderUpcomingAgendaBannerHtml(agendas = [], { isStudentPortal = false, gasConfigured = false } = {}) {
+  const notifyItems = (agendas || []).filter((a) => a && a.notifyActive !== false);
+  const todayIso = getTodayIsoDate();
+
+  if (!notifyItems.length) {
+    return '';
+  }
+
+  const topItems = notifyItems.slice(0, 3);
+  const itemsHtml = topItems
+    .map((ag) => {
+      const isToday = ag.tanggal === todayIso;
+      const badgeLabel = isToday ? 'HARI INI' : formatIndonesianLetterDate(ag.tanggal);
+      const audText = ag.audience === 'team' ? 'Khusus Tim PIP' : 'Siswa & Tim';
+      const metaParts = [];
+      if (ag.waktu) metaParts.push(ag.waktu);
+      if (ag.lokasi) metaParts.push(ag.lokasi);
+      return (
+        '<div class="agenda-notice-item' + (isToday ? ' is-today' : '') + '">' +
+        '  <div class="agenda-notice-main">' +
+        '    <div class="agenda-notice-badges">' +
+        '      <span class="badge ' + (isToday ? 'badge-ok' : 'badge-blue') + '">' + esc(badgeLabel) + '</span>' +
+        '      <span class="badge badge-warn">' + esc(audText) + '</span>' +
+        '    </div>' +
+        '    <strong>' + esc(ag.judul) + '</strong>' +
+        (metaParts.length ? '<div class="agenda-notice-meta">' + esc(metaParts.join(' • ')) + '</div>' : '') +
+        (ag.catatan ? '<div class="agenda-notice-note">' + esc(ag.catatan) + '</div>' : '') +
+        '  </div>' +
+        '  <button type="button" class="btn btn-sm" data-jump-agenda-iso="' + esc(ag.tanggal) + '">' +
+        (isStudentPortal ? 'Lihat Kalender' : 'Buka di Kalender') +
+        '</button>' +
+        '</div>'
+      );
+    })
+    .join('');
+
+  const syncHintHtml =
+    !isStudentPortal && !gasConfigured
+      ? '<div class="agenda-sync-note">Mode lokal aktif: agar agenda ini otomatis muncul di HP siswa &amp; perangkat Tim Pengelola lain, aktifkan <strong>Google Apps Script</strong> di tab Pengaturan (atau ekspor Backup / salin ke <code>DEFAULT_AGENDA_PIP</code> di <code>src/seed-data.js</code>).</div>'
+      : '';
+
+  return [
+    '<div class="agenda-notice-strip no-print">',
+    '  <div class="agenda-notice-header">',
+    '    <div class="agenda-notice-title">',
+    '      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+    '      <span>', isStudentPortal ? 'Pengumuman &amp; Agenda Kegiatan PIP Sekolah' : 'Pengumuman Agenda Kegiatan PIP Aktif (' + notifyItems.length + ')', '</span>',
+    '    </div>',
+    notifyItems.length > 3 ? '<span class="badge badge-blue">+' + (notifyItems.length - 3) + ' agenda lainnya di kalender</span>' : '',
+    '  </div>',
+    '  <div class="agenda-notice-list">', itemsHtml, '</div>',
+    syncHintHtml,
+    '</div>'
+  ].join('');
+}
+
 /**
  * Renders an interactive 1-month modern Calendar Grid (Min - Sab, 7 columns)
- * with prev/next navigation, highlighted selected date, today ring, and event dots.
+ * with prev/next navigation, highlighted selected date, today ring, event dots, and optional Agenda CRUD.
  */
-export function renderCalendarGridHtml({ year, month, selectedIso, eventsMap }) {
+export function renderCalendarGridHtml({ year, month, selectedIso, eventsMap, editable = false, editorAgenda = null }) {
   const safeYear = Number.isFinite(year) ? year : new Date().getFullYear();
   const safeMonth = Number.isFinite(month) ? month : new Date().getMonth();
   const todayIso = getTodayIsoDate();
@@ -249,16 +336,63 @@ export function renderCalendarGridHtml({ year, month, selectedIso, eventsMap }) 
   const agendaItemsHtml = selectedEvents.length
     ? '<ul class="cal-agenda-list">' +
       selectedEvents
-        .map(
-          (ev) =>
+        .map((ev) => {
+          const ag = ev.agenda;
+          const badgeHtml = ev.isCustomAgenda && ag
+            ? '<div class="cal-agenda-badges">' +
+              '  <span class="badge ' + (ag.audience === 'team' ? 'badge-warn' : 'badge-ok') + '">' + (ag.audience === 'team' ? 'Khusus Tim PIP' : 'Siswa &amp; Tim') + '</span>' +
+              (ag.notifyActive !== false ? '<span class="badge badge-blue">Notif Aktif</span>' : '') +
+              '</div>'
+            : '';
+          const actionBtnsHtml = editable && ev.isCustomAgenda && ag
+            ? '<div class="cal-agenda-actions">' +
+              '  <button type="button" class="btn btn-sm" data-cal-edit="' + esc(ag.id) + '">Ubah</button>' +
+              '  <button type="button" class="btn btn-sm btn-emerald" data-cal-wa="' + esc(ag.id) + '">Bagikan WA</button>' +
+              '  <button type="button" class="btn btn-sm btn-danger" data-cal-del="' + esc(ag.id) + '">Hapus</button>' +
+              '</div>'
+            : '';
+          return (
             '<li class="cal-agenda-item cal-kind-' + esc(ev.kind) + '">' +
+            badgeHtml +
             '  <strong>' + esc(ev.title) + '</strong>' +
             '  <span>' + esc(ev.detail) + '</span>' +
+            actionBtnsHtml +
             '</li>'
-        )
+          );
+        })
         .join('') +
       '</ul>'
-    : '<p class="cal-agenda-empty">Belum ada agenda SK/pencairan tercatat tepat pada tanggal ini. Tanggal bertitik hijau menandakan ada catatan PIP pada kalender.</p>';
+    : '<p class="cal-agenda-empty">' +
+      (editable
+        ? 'Belum ada agenda pada tanggal ini. Klik <strong>+ Tambah Agenda</strong> untuk menulis jadwal kegiatan PIP (bisa disertai notifikasi ke siswa &amp; tim).'
+        : 'Belum ada agenda PIP terjadwal pada tanggal ini.') +
+      '</p>';
+
+  const editorFormHtml = editable && editorAgenda
+    ? [
+        '<form class="cal-form-card" id="cal-agenda-form">',
+        '  <div class="cal-form-title">', editorAgenda.id ? 'Ubah Agenda Kegiatan PIP' : 'Tambah Agenda Kegiatan PIP Baru', '</div>',
+        '  <div class="cal-form-grid">',
+        '    <div class="field"><label>Tanggal Kegiatan</label><input class="input" type="date" id="cal-ag-date" value="', esc(editorAgenda.tanggal || selectedIso), '" required></div>',
+        '    <div class="field"><label>Waktu (Opsional)</label><input class="input" id="cal-ag-time" placeholder="mis. 08.00 - 11.00 WIB" value="', esc(editorAgenda.waktu || ''), '"></div>',
+        '  </div>',
+        '  <div class="field" style="margin-top:0.45rem;"><label>Judul Agenda PIP</label><input class="input" id="cal-ag-title" placeholder="mis. Pencairan BRI Tahap 2 / Batas Kumpul Berkas" value="', esc(editorAgenda.judul || ''), '" required></div>',
+        '  <div class="cal-form-grid" style="margin-top:0.45rem;">',
+        '    <div class="field"><label>Lokasi (Opsional)</label><input class="input" id="cal-ag-loc" placeholder="mis. BRI Unit Gondang / Ruang TU" value="', esc(editorAgenda.lokasi || ''), '"></div>',
+        '    <div class="field"><label>Sasaran Pembaca</label><select class="input" id="cal-ag-aud">',
+        '      <option value="all"', editorAgenda.audience !== 'team' ? ' selected' : '', '>Semua (Siswa, Ortu &amp; Tim PIP)</option>',
+        '      <option value="team"', editorAgenda.audience === 'team' ? ' selected' : '', '>Khusus Tim Pengelola PIP</option>',
+        '    </select></div>',
+        '  </div>',
+        '  <div class="field" style="margin-top:0.45rem;"><label>Catatan / Keterangan (Opsional)</label><textarea class="input" id="cal-ag-note" rows="2" placeholder="Syarat berkas atau arahan singkat...">' , esc(editorAgenda.catatan || ''), '</textarea></div>',
+        '  <label class="cal-form-check"><input type="checkbox" id="cal-ag-notify"', editorAgenda.notifyActive !== false ? ' checked' : '', '> Tampilkan sebagai Banner &amp; Toast Notifikasi</label>',
+        '  <div class="btn-row" style="margin-top:0.55rem;">',
+        '    <button type="submit" class="btn btn-sm btn-emerald">Simpan Agenda</button>',
+        '    <button type="button" class="btn btn-sm" id="cal-ag-cancel">Batal</button>',
+        '  </div>',
+        '</form>'
+      ].join('')
+    : '';
 
   return [
     '<div class="cal-widget">',
@@ -284,8 +418,12 @@ export function renderCalendarGridHtml({ year, month, selectedIso, eventsMap }) 
     '        <span class="cal-agenda-kicker">Tanggal Terpilih</span>',
     '        <div class="cal-agenda-date">', esc(formatIndonesianFullDate(selectedIso)), '</div>',
     '      </div>',
-    '      <button type="button" class="btn btn-sm" data-cal-copy="', esc(selectedIso), '" title="Salin tanggal format surat resmi">Salin Tgl Surat</button>',
+    '      <div class="btn-row">',
+    editable ? '<button type="button" class="btn btn-sm btn-emerald" data-cal-add="1">+ Tambah Agenda</button>' : '',
+    '        <button type="button" class="btn btn-sm" data-cal-copy="', esc(selectedIso), '" title="Salin tanggal format surat resmi">Salin Tgl</button>',
+    '      </div>',
     '    </div>',
+    editorFormHtml,
     agendaItemsHtml,
     '  </div>',
     '</div>'
@@ -295,22 +433,36 @@ export function renderCalendarGridHtml({ year, month, selectedIso, eventsMap }) 
 /**
  * Mounts and manages state transitions for the interactive 1-month Calendar Grid inside containerEl.
  */
-export function mountCalendarGridWidget({ containerEl, calState, cache, onToast }) {
+export function mountCalendarGridWidget({
+  containerEl,
+  calState,
+  cache,
+  editable = false,
+  includeTeamOnly = true,
+  onSaveAgenda,
+  onDeleteAgenda,
+  onShareAgendaWa,
+  onToast
+}) {
   if (!containerEl) return;
-  const eventsMap = collectCalendarEventsFromCache(cache);
+  let editorAgenda = null;
 
   const repaint = () => {
+    const eventsMap = collectCalendarEventsFromCache(cache, { includeTeamOnly });
     containerEl.innerHTML = renderCalendarGridHtml({
       year: calState.year,
       month: calState.month,
       selectedIso: calState.selectedIso,
-      eventsMap
+      eventsMap,
+      editable,
+      editorAgenda
     });
 
     const prevBtn = containerEl.querySelector('[data-cal-nav="prev"]');
     const nextBtn = containerEl.querySelector('[data-cal-nav="next"]');
     const todayBtn = containerEl.querySelector('[data-cal-today="1"]');
     const copyBtn = containerEl.querySelector('[data-cal-copy]');
+    const addBtn = containerEl.querySelector('[data-cal-add="1"]');
 
     if (prevBtn) {
       prevBtn.addEventListener('click', () => {
@@ -356,6 +508,11 @@ export function mountCalendarGridWidget({ containerEl, calState, cache, onToast 
           calState.month = Number(m[2]) - 1;
         }
         calState.selectedIso = iso;
+        if (editorAgenda && !editorAgenda.id) {
+          editorAgenda.tanggal = iso;
+        } else {
+          editorAgenda = null;
+        }
         repaint();
       });
     });
@@ -371,6 +528,86 @@ export function mountCalendarGridWidget({ containerEl, calState, cache, onToast 
         }
       });
     }
+
+    if (editable && addBtn) {
+      addBtn.addEventListener('click', () => {
+        editorAgenda = {
+          id: '',
+          tanggal: calState.selectedIso,
+          judul: '',
+          waktu: '',
+          lokasi: '',
+          audience: 'all',
+          notifyActive: true,
+          catatan: ''
+        };
+        repaint();
+        const titleEl = document.getElementById('cal-ag-title');
+        if (titleEl) titleEl.focus();
+      });
+    }
+
+    const cancelBtn = document.getElementById('cal-ag-cancel');
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', () => {
+        editorAgenda = null;
+        repaint();
+      });
+    }
+
+    const agForm = document.getElementById('cal-agenda-form');
+    if (agForm && onSaveAgenda) {
+      agForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+          id: editorAgenda ? editorAgenda.id : '',
+          tanggal: document.getElementById('cal-ag-date').value,
+          judul: document.getElementById('cal-ag-title').value.trim(),
+          waktu: document.getElementById('cal-ag-time').value.trim(),
+          lokasi: document.getElementById('cal-ag-loc').value.trim(),
+          audience: document.getElementById('cal-ag-aud').value,
+          notifyActive: document.getElementById('cal-ag-notify').checked,
+          catatan: document.getElementById('cal-ag-note').value.trim()
+        };
+        const saved = await onSaveAgenda(payload);
+        if (saved && saved.tanggal) {
+          const m = saved.tanggal.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (m) {
+            calState.year = Number(m[1]);
+            calState.month = Number(m[2]) - 1;
+          }
+          calState.selectedIso = saved.tanggal;
+        }
+        editorAgenda = null;
+        repaint();
+      });
+    }
+
+    containerEl.querySelectorAll('[data-cal-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ag = ((cache && cache.agendaList) || []).find((x) => x.id === btn.dataset.calEdit);
+        if (!ag) return;
+        editorAgenda = { ...ag };
+        repaint();
+      });
+    });
+
+    containerEl.querySelectorAll('[data-cal-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.calDel;
+        if (!id || !onDeleteAgenda) return;
+        await onDeleteAgenda(id);
+        editorAgenda = null;
+        repaint();
+      });
+    });
+
+    containerEl.querySelectorAll('[data-cal-wa]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ag = ((cache && cache.agendaList) || []).find((x) => x.id === btn.dataset.calWa);
+        if (ag && onShareAgendaWa) onShareAgendaWa(ag);
+      });
+    });
   };
 
   repaint();

@@ -1,11 +1,11 @@
-# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.3.0`)
+# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.4.0`)
 
 Dokumen ini adalah panduan lengkap untuk menjalankan, mempublikasikan (**Deploy**), menghubungkan penyimpanan online **Google Apps Script (GAS)**, serta mengakses aplikasi **SIM-PIP SMPN 1 Gondang** di laptop operator maupun HP siswa/orang tua.
 
 ---
 
 ## 1. Struktur File & Folder Penting
-- `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll` — Halaman utama aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.3.0`).
+- `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll` — Halaman utama aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.4.0`).
 - `src/`, `vendor/`, `assets/` — Kode sumber aplikasi, library ekspor offline (PDF, DOCX, Excel, ZIP), logo, dan stempel.
 - `FOLDER-KHUSUS-GAS/` — **Folder khusus yang mudah diakses** berisi file Google Apps Script siap pakai:
   - `Code.gs` — Kode server penerima Google Apps Script
@@ -78,7 +78,7 @@ Jika ingin tombol **"Kirim Langsung Online ke Sekolah"** aktif untuk seluruh sis
 10. **Jika Suatu Saat Mengubah Kode GAS:** Jangan buat *Deployment baru* agar URL `/exec` tidak berubah; gunakan **Terapkan -> Kelola deployment -> Edit (ikon pensil) -> Versi baru -> Terapkan**.
 
 **Hasil di Google Akun Sekolah:**
-- **Sheets `LaporanSiswa`** dibuat otomatis berisi ringkasan pengeluaran, saldo, tautan folder Drive, JSON penggunaan dana, dan ID file Drive.
+- **Sheets `LaporanSiswa` & `AgendaPIP`** dibuat otomatis berisi ringkasan laporan siswa sekaligus jadwal agenda PIP yang otomatis dibaca perangkat siswa & Tim Pengelola.
 - **Folder Drive `SIM-PIP-SMPN1-Lampiran`** dibuat otomatis berisi sub-folder per siswa lengkap dengan foto laporan & berkas pendukungnya.
 
 ---

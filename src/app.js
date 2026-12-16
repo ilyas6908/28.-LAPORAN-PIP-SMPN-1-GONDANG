@@ -1,6 +1,7 @@
 import {
   buildFullBackupJson,
   buildStudentPackageJson,
+  changeOperatorPin,
   deleteAgenda,
   deleteAgendaFromGasCloud,
   getAllAgendas,
@@ -10,6 +11,7 @@ import {
   pushAgendaToGasCloud,
   saveAgenda,
   submitReportToGasCloud,
+  verifyOperatorPin,
   verifyStudentForPortal,
   computeDashboardStats,
   computeUsageTotals,
@@ -75,7 +77,7 @@ import {
   renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 
 const state = {
   activeTab: 'dashboard',
@@ -145,7 +147,109 @@ function closeModal() {
   modalRoot.innerHTML = '';
 }
 
+const ADMIN_ONLY_TABS = new Set([
+  'dashboard',
+  'siswa',
+  'cetak',
+  'nominasi',
+  'nota',
+  'wali',
+  'dokumen_tim',
+  'sync',
+  'pengaturan'
+]);
+const SESSION_OPERATOR_KEY = 'simpip_operator_unlocked';
+
+function isOperatorUnlocked() {
+  try {
+    return sessionStorage.getItem(SESSION_OPERATOR_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setOperatorUnlockedState(unlocked) {
+  try {
+    if (unlocked) sessionStorage.setItem(SESSION_OPERATOR_KEY, '1');
+    else sessionStorage.removeItem(SESSION_OPERATOR_KEY);
+  } catch {}
+  document.body.classList.toggle('portal-student-mode', !unlocked);
+}
+
+function openOperatorLoginModal(targetTabAfterLogin = 'dashboard') {
+  openModal([
+    '<div class="modal-card" style="max-width:440px;">',
+    '  <div class="modal-header">',
+    '    <div><h2>Login Tim Pengelola PIP</h2><small>Masukkan PIN khusus Tim Pengelola / Operator untuk membuka menu admin &amp; Pengaturan.</small></div>',
+    '    <button class="btn btn-sm" id="op-login-close" type="button">Tutup</button>',
+    '  </div>',
+    '  <form id="op-login-form" class="modal-body">',
+    '    <div id="op-login-err" class="alert alert-danger hidden" style="margin-bottom:0.75rem;"></div>',
+    '    <div class="field">',
+    '      <label>PIN Tim Pengelola PIP</label>',
+    '      <input class="input" id="op-pin-input" type="password" autocomplete="current-password" placeholder="Masukkan PIN Tim PIP" required>',
+    '    </div>',
+    '    <label style="display:inline-flex; align-items:center; gap:0.4rem; margin-top:0.55rem; font-size:0.8rem; color:var(--slate); cursor:pointer;">',
+    '      <input type="checkbox" id="op-pin-show"> Tampilkan karakter PIN',
+    '    </label>',
+    '    <p style="font-size:0.78rem; color:var(--muted); margin:0.65rem 0 0;">Catatan: Siswa/Orang Tua tidak perlu PIN ini. Silakan gunakan <strong>Portal Siswa</strong> dengan NISN &amp; Tanggal Lahir.</p>',
+    '    <div class="btn-row" style="margin-top:0.95rem; justify-content:flex-end;">',
+    '      <button type="button" class="btn" id="op-login-cancel">Batal</button>',
+    '      <button type="submit" class="btn btn-emerald" id="op-login-submit">Buka Menu Admin</button>',
+    '    </div>',
+    '  </form>',
+    '</div>'
+  ].join(''));
+
+  const pinInp = document.getElementById('op-pin-input');
+  const showChk = document.getElementById('op-pin-show');
+  const errBox = document.getElementById('op-login-err');
+  const submitBtn = document.getElementById('op-login-submit');
+  if (pinInp) pinInp.focus();
+
+  document.getElementById('op-login-close').addEventListener('click', closeModal);
+  document.getElementById('op-login-cancel').addEventListener('click', closeModal);
+  showChk.addEventListener('change', (e) => {
+    pinInp.type = e.target.checked ? 'text' : 'password';
+  });
+
+  document.getElementById('op-login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errBox.classList.add('hidden');
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Memeriksa PIN...';
+    try {
+      const res = await verifyOperatorPin(pinInp.value);
+      if (!res.ok) {
+        errBox.textContent = res.error || 'PIN tidak sesuai.';
+        errBox.classList.remove('hidden');
+        pinInp.select();
+        return;
+      }
+      setOperatorUnlockedState(true);
+      closeModal();
+      try {
+        if (window.location.search.includes('mode=lapor')) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      } catch {}
+      const nextTab = ADMIN_ONLY_TABS.has(targetTabAfterLogin) ? targetTabAfterLogin : 'dashboard';
+      showToast('Login Tim Pengelola berhasil! Seluruh menu admin terbuka.');
+      setActiveTab(nextTab);
+      maybeNotifyUpcomingAgendas(true);
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Buka Menu Admin';
+    }
+  });
+}
+
 function setActiveTab(tab) {
+  if (ADMIN_ONLY_TABS.has(tab) && !isOperatorUnlocked()) {
+    setOperatorUnlockedState(false);
+    openOperatorLoginModal(tab);
+    return;
+  }
   state.activeTab = tab;
   moreDrawer.classList.add('hidden');
   btnMoreMenu.setAttribute('aria-expanded', 'false');
@@ -323,6 +427,10 @@ function openQuickImportModal(defaultTarget = 'penerima') {
 // =========================================================================
 
 function renderCurrentView() {
+  if (ADMIN_ONLY_TABS.has(state.activeTab) && !isOperatorUnlocked()) {
+    state.activeTab = 'lapor';
+    setOperatorUnlockedState(false);
+  }
   const cache = getCache();
   if (!cache.initialized) return;
 
@@ -2054,9 +2162,7 @@ function renderPortalSiswaView() {
     ps.subStep = 1;
   }
 
-  const headerModeBtn = isStudentMode
-    ? '<button type="button" class="btn btn-sm" id="portal-exit-student-mode">Mode Operator</button>'
-    : '';
+  const headerModeBtn = '';
 
   const stepsHtml = [
     '<div class="wizard-steps">',
@@ -2836,6 +2942,41 @@ function renderPengaturanView() {
         setActiveTab('petunjuk');
       });
     }
+
+    const changePinForm = document.getElementById('form-change-op-pin');
+    if (changePinForm) {
+      changePinForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const oldPin = document.getElementById('pin-old').value;
+        const newPin = document.getElementById('pin-new').value;
+        const confPin = document.getElementById('pin-confirm').value;
+        if (newPin.trim() !== confPin.trim()) {
+          showToast('Konfirmasi PIN baru tidak sama.', true);
+          return;
+        }
+        const btn = document.getElementById('btn-save-op-pin');
+        try {
+          if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Menyimpan PIN...';
+          }
+          const res = await changeOperatorPin({ oldPin, newPin });
+          changePinForm.reset();
+          showToast(
+            res.cloudUpdated
+              ? 'PIN Tim Pengelola berhasil diperbarui di perangkat ini & Server Cloud GAS!'
+              : 'PIN Tim Pengelola berhasil diperbarui di perangkat ini.'
+          );
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Simpan PIN Baru';
+          }
+        }
+      });
+    }
   });
   const p = getCache().profil;
   mainEl.innerHTML = [
@@ -2894,6 +3035,24 @@ function renderPengaturanView() {
     '    <button class="btn btn-blue" type="button" id="btn-test-gas">Uji Koneksi Cloud</button>',
     '    <button class="btn" type="button" id="btn-open-cloud-guide">Petunjuk Setup Cloud</button>',
     '  </div>',
+    '</div>',
+
+    '<div class="card">',
+    '  <div class="card-title">Keamanan Akses &amp; Ubah PIN Tim Pengelola PIP</div>',
+    '  <p style="font-size:0.85rem; color:var(--slate); margin-top:0;">',
+    '    Seluruh menu administrasi (Dashboard, Data &amp; Foto, Pusat Cetak, SK Nominasi, dan Pengaturan) terkunci oleh PIN Tim Pengelola.',
+    '    PIN bawaan aplikasi adalah <code>PIP2026</code> &mdash; Anda dapat mengubahnya kapan saja di bawah ini.',
+    '  </p>',
+    '  <form id="form-change-op-pin">',
+    '    <div class="field-grid">',
+    '      <div class="field"><label>PIN Saat Ini</label><input class="input" type="password" id="pin-old" placeholder="Masukkan PIN saat ini" required></div>',
+    '      <div class="field"><label>PIN Baru (Min. 4 Karakter)</label><input class="input" type="password" id="pin-new" placeholder="Masukkan PIN baru" required></div>',
+    '      <div class="field"><label>Ulangi PIN Baru</label><input class="input" type="password" id="pin-confirm" placeholder="Ketik ulang PIN baru" required></div>',
+    '    </div>',
+    '    <div class="btn-row" style="margin-top:0.85rem;">',
+    '      <button type="submit" class="btn btn-emerald" id="btn-save-op-pin">Simpan PIN Baru</button>',
+    '    </div>',
+    '  </form>',
     '</div>'
   ].join('');
 
@@ -2918,7 +3077,23 @@ function renderPengaturanView() {
 // =========================================================================
 
 function bindGlobalNavigation() {
-  document.getElementById('btn-brand-home').addEventListener('click', () => setActiveTab('dashboard'));
+  document.getElementById('btn-brand-home').addEventListener('click', () => {
+    setActiveTab(isOperatorUnlocked() ? 'dashboard' : 'lapor');
+  });
+
+  const opLoginBtn = document.getElementById('btn-operator-login');
+  if (opLoginBtn) {
+    opLoginBtn.addEventListener('click', () => openOperatorLoginModal('dashboard'));
+  }
+
+  const opLockBtn = document.getElementById('btn-operator-lock');
+  if (opLockBtn) {
+    opLockBtn.addEventListener('click', () => {
+      setOperatorUnlockedState(false);
+      showToast('Menu admin dikunci kembali ke Mode Aman Siswa.');
+      setActiveTab('lapor');
+    });
+  }
 
   document.querySelectorAll('.nav-btn[data-tab], .drawer-item[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => setActiveTab(btn.dataset.tab));
@@ -3177,11 +3352,14 @@ async function bootstrap() {
     }
     const hashTab = window.location.hash.replace('#', '');
     const validTabs = ['dashboard', 'siswa', 'cetak', 'nominasi', 'nota', 'wali', 'dokumen_tim', 'sync', 'pengaturan', 'lapor', 'petunjuk'];
-    if (modeParam === 'lapor') {
-      state.activeTab = 'lapor';
-      document.body.classList.add('portal-student-mode');
+    const unlocked = isOperatorUnlocked() && modeParam !== 'lapor';
+    setOperatorUnlockedState(unlocked);
+    if (!unlocked) {
+      state.activeTab = hashTab === 'petunjuk' ? 'petunjuk' : 'lapor';
     } else if (validTabs.includes(hashTab)) {
       state.activeTab = hashTab;
+    } else {
+      state.activeTab = 'dashboard';
     }
     setActiveTab(state.activeTab);
     maybeNotifyUpcomingAgendas(true);

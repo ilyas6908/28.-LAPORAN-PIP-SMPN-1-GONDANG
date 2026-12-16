@@ -1,5 +1,5 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "releasedAt": "2026-12-16",
-  "notes": "Notifikasi pembaruan aplikasi otomatis, Agenda PIP di Kalender + Toast/Banner, Floating WhatsApp CTA, dan Portal Siswa."
+  "notes": "Gerbang Login PIN Tim Pengelola PIP (default aman ke Portal Siswa untuk publik + form Ubah PIN di Pengaturan setelah login)."
 }

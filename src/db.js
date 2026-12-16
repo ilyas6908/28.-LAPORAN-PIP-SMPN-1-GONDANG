@@ -1,4 +1,4 @@
-import { DEFAULT_AGENDA_PIP, DEFAULT_PROFIL_SEKOLAH, RAW_SEED_DATA } from './seed-data.js';
+import { DEFAULT_ADMIN_PIN, DEFAULT_AGENDA_PIP, DEFAULT_PROFIL_SEKOLAH, RAW_SEED_DATA } from './seed-data.js';
 
 const DB_NAME = 'SimPipSmpn1GondangDB';
 const DB_VERSION = 2;
@@ -288,6 +288,7 @@ export async function initDatabase(forceRefresh = false) {
       waPetugasIlyas: profil.waPetugasIlyas || DEFAULT_PROFIL_SEKOLAH.waPetugasIlyas,
       waPetugasAuliya: profil.waPetugasAuliya || DEFAULT_PROFIL_SEKOLAH.waPetugasAuliya,
       waPetugasRika: profil.waPetugasRika || DEFAULT_PROFIL_SEKOLAH.waPetugasRika,
+      operatorPin: profil.operatorPin || DEFAULT_ADMIN_PIN,
       id: 'default'
     };
   }
@@ -1096,4 +1097,86 @@ export async function pullAgendasFromGasCloud(gasUrl, gasToken) {
   await txPutMany(STORES.AGENDA, merged, true);
   memCache.agendaList = merged;
   return { ok: true, items: merged, cloudCount: cloudItems.length };
+}
+
+// =========================================================================
+// KEAMANAN PIN TIM PENGELOLA PIP (LOKAL INDEXEDDB + CLOUD GAS OPSIONAL)
+// =========================================================================
+
+export async function verifyOperatorPin(pinInput) {
+  const cleanPin = String(pinInput || '').trim();
+  if (!cleanPin) {
+    return { ok: false, error: 'Masukkan PIN Tim Pengelola PIP terlebih dahulu.' };
+  }
+  const prof = memCache.profil || DEFAULT_PROFIL_SEKOLAH;
+  const gasUrl = String(prof.gasWebhookUrl || '').trim();
+
+  if (gasUrl) {
+    try {
+      const res = await fetch(gasUrl, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'verifyAdminPin',
+          token: String(prof.gasToken || '').trim(),
+          pin: cleanPin
+        })
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok) {
+          return { ok: true, mode: 'cloud' };
+        }
+        if (json.code === 'INVALID_PIN') {
+          return { ok: false, error: json.error || 'PIN Tim Pengelola PIP salah.' };
+        }
+      }
+    } catch {
+      // Fallback to local PIN verification when offline
+    }
+  }
+
+  const localPin = String(prof.operatorPin || DEFAULT_ADMIN_PIN);
+  if (cleanPin !== localPin) {
+    return { ok: false, error: 'PIN Tim Pengelola PIP tidak cocok.' };
+  }
+  return { ok: true, mode: 'local' };
+}
+
+export async function changeOperatorPin({ oldPin, newPin }) {
+  const cleanOld = String(oldPin || '').trim();
+  const cleanNew = String(newPin || '').trim();
+  if (cleanNew.length < 4) {
+    throw new Error('PIN baru minimal terdiri dari 4 huruf/angka.');
+  }
+  const check = await verifyOperatorPin(cleanOld);
+  if (!check.ok) {
+    throw new Error('PIN saat ini salah. Gagal mengubah PIN.');
+  }
+
+  const prof = memCache.profil || DEFAULT_PROFIL_SEKOLAH;
+  const gasUrl = String(prof.gasWebhookUrl || '').trim();
+  let cloudUpdated = false;
+  if (gasUrl) {
+    try {
+      const res = await fetch(gasUrl, {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'updateAdminPin',
+          token: String(prof.gasToken || '').trim(),
+          oldPin: cleanOld,
+          newPin: cleanNew
+        })
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.ok) cloudUpdated = true;
+        else if (json.code === 'INVALID_PIN') throw new Error(json.error || 'PIN lama ditolak server Cloud.');
+      }
+    } catch (err) {
+      if (err && /ditolak server Cloud/i.test(err.message)) throw err;
+    }
+  }
+
+  await saveProfil({ operatorPin: cleanNew });
+  return { ok: true, cloudUpdated };
 }

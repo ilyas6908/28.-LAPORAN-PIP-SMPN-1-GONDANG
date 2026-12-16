@@ -8,6 +8,7 @@ const SHEET_NAME = 'LaporanSiswa';
 const AGENDA_SHEET_NAME = 'AgendaPIP';
 const DRIVE_ROOT_FOLDER = 'SIM-PIP-SMPN1-Lampiran';
 const DEFAULT_TOKEN = 'PIP-SMPN1-2026';
+const DEFAULT_ADMIN_PIN = 'PIP2026';
 
 // Index-based column mapping (0-based) untuk sheet AgendaPIP
 const AGENDA_COL = {
@@ -79,6 +80,11 @@ const FILE_SLOTS = [
 function getConfiguredToken() {
   const prop = PropertiesService.getScriptProperties().getProperty('SIMPIP_TOKEN');
   return prop || DEFAULT_TOKEN;
+}
+
+function getAdminPin() {
+  const prop = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN');
+  return prop || DEFAULT_ADMIN_PIN;
 }
 
 function setupSheetIfNeeded() {
@@ -263,6 +269,27 @@ function doPost(e) {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (String(body.token || '') !== getConfiguredToken()) {
       return jsonOut({ ok: false, error: 'Token keamanan tidak valid.' });
+    }
+
+    if (body.action === 'verifyAdminPin') {
+      const pin = String(body.pin || '').trim();
+      if (!pin || pin !== getAdminPin()) {
+        return jsonOut({ ok: false, code: 'INVALID_PIN', error: 'PIN Tim Pengelola PIP tidak sesuai.' });
+      }
+      return jsonOut({ ok: true, mode: 'cloud' });
+    }
+
+    if (body.action === 'updateAdminPin') {
+      const oldPin = String(body.oldPin || '').trim();
+      const newPin = String(body.newPin || '').trim();
+      if (!oldPin || oldPin !== getAdminPin()) {
+        return jsonOut({ ok: false, code: 'INVALID_PIN', error: 'PIN saat ini salah.' });
+      }
+      if (newPin.length < 4) {
+        return jsonOut({ ok: false, error: 'PIN baru minimal 4 karakter.' });
+      }
+      PropertiesService.getScriptProperties().setProperty('ADMIN_PIN', newPin);
+      return jsonOut({ ok: true, message: 'PIN Tim Pengelola PIP berhasil diperbarui di Cloud.' });
     }
 
     if (body.action === 'saveAgenda' && body.agenda) {

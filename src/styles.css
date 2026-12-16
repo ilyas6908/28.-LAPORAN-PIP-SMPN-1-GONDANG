@@ -826,8 +826,46 @@ body.portal-student-mode .nav-btn[data-tab="siswa"],
 body.portal-student-mode .nav-btn[data-tab="cetak"],
 body.portal-student-mode .nav-btn[data-tab="nominasi"],
 body.portal-student-mode #btn-more-menu,
-body.portal-student-mode #btn-refresh-cache {
+body.portal-student-mode #btn-refresh-cache,
+body.portal-student-mode #btn-operator-lock,
+body:not(.portal-student-mode) #btn-operator-login {
   display: none !important;
+}
+
+.btn-operator-login,
+.btn-operator-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  border-radius: 999px;
+  padding: 0.4rem 0.78rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.2s ease;
+}
+.btn-operator-login {
+  background: var(--emerald);
+  color: #ffffff;
+}
+.btn-operator-login:hover {
+  background: #047857;
+  transform: translateY(-1px);
+}
+.btn-operator-lock {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.btn-operator-lock:hover {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: #fca5a5;
+}
+.btn-operator-login svg,
+.btn-operator-lock svg {
+  width: 15px;
+  height: 15px;
 }
 
 /* ================= FOOTER ================= */

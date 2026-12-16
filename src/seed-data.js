@@ -1,4 +1,6 @@
 // Auto-generated seed data extracted from #2026 05MEI 30-00-APLIKASI LAPORAN PIP.xlsb
+export const DEFAULT_ADMIN_PIN = 'PIP2026';
+
 export const DEFAULT_PROFIL_SEKOLAH = {
   id: 'default',
   namaSekolah: 'SMP NEGERI 1 GONDANG',
@@ -39,6 +41,7 @@ export const DEFAULT_PROFIL_SEKOLAH = {
   waPetugasRika: '',
   gasWebhookUrl: '',
   gasToken: 'PIP-SMPN1-2026',
+  operatorPin: DEFAULT_ADMIN_PIN,
   catatanTambahan: 'Laporan dibuat rangkap 2. Dikumpulkan di Bu Auliya, Bu Rika Drastistiyantika, atau Pak Ilyas.',
   stempelAktifDefault: true,
   timPengelola: [

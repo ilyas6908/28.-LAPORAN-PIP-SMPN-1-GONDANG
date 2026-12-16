@@ -1,11 +1,11 @@
-# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.5.0`)
+# Petunjuk Deploy & Akses Aplikasi SIM-PIP SMPN 1 Gondang (`v1.6.0`)
 
 Dokumen ini adalah panduan lengkap untuk menjalankan, mempublikasikan (**Deploy**), menghubungkan penyimpanan online **Google Apps Script (GAS)**, serta mengakses aplikasi **SIM-PIP SMPN 1 Gondang** di laptop operator maupun HP siswa/orang tua.
 
 ---
 
 ## 1. Struktur File & Folder Penting
-- `index.html`, `manifest.webmanifest`, `version.json`, `sw.js`, `.nojekyll` — Halaman utama & metadata versi aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.5.0`).
+- `index.html`, `manifest.webmanifest`, `version.json`, `sw.js`, `.nojekyll` — Halaman utama & metadata versi aplikasi PWA (*offline-ready*, cache `simpip-smpn1-v1.6.0`).
 - `src/`, `vendor/`, `assets/` — Kode sumber aplikasi, library ekspor offline (PDF, DOCX, Excel, ZIP), logo, dan stempel.
 - `FOLDER-KHUSUS-GAS/` — **Folder khusus yang mudah diakses** berisi file Google Apps Script siap pakai:
   - `Code.gs` — Kode server penerima Google Apps Script
@@ -87,6 +87,7 @@ Jika ingin tombol **"Kirim Langsung Online ke Sekolah"** aktif untuk seluruh sis
 
 ### A. Untuk Operator / Tim PIP Sekolah
 - **Alamat Akses:** `https://<username-github>.github.io/<nama-repository>/` (atau `http://127.0.0.1:4173/` secara lokal).
+- **Login Tim Pengelola (PIN):** Secara default aplikasi terkunci aman ke **Portal Siswa** agar siswa tidak bisa membuka menu administrasi. Untuk membuka menu `Dashboard`, `Data & Foto`, `Pusat Cetak`, `SK Nominasi`, dan `Pengaturan`, klik tombol **`Login Tim PIP (PIN)`** di pojok kanan atas lalu masukkan PIN bawaan **`PIP2026`** *(segera ubah PIN di tab **Pengaturan -> Keamanan Akses & Ubah PIN** setelah login)*. Klik **`Kunci Admin`** di header kapan saja untuk mengunci kembali.
 - **Instal Sebagai Aplikasi (PWA):**
   - *Windows/Mac (Chrome/Edge):* klik tombol **Install App** di pojok kanan atas header aplikasi atau ikon install di address bar browser.
   - *Android (Chrome):* menu `⋮` -> **Tambahkan ke Layar Utama / Install App**.

@@ -1,5 +1,16 @@
 import { computeUsageTotals, createDefaultBerkas, createDefaultUsage, formatRupiah, getBerkasReadiness } from './db.js';
-import { getPageDimensions, PAPER_PROFILES } from './templates.js';
+import { formatPrintFooterParts, getPageDimensions, PAPER_PROFILES } from './templates.js';
+
+function refreshSheetFootersInRoot(rootEl, now = new Date()) {
+  if (!rootEl) return;
+  const meta = formatPrintFooterParts(now);
+  rootEl.querySelectorAll('.sheet-footer-left').forEach((el) => {
+    el.textContent = meta.leftText;
+  });
+  rootEl.querySelectorAll('.sheet-footer-right').forEach((el) => {
+    el.textContent = meta.rightText;
+  });
+}
 
 function triggerDownloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -20,6 +31,7 @@ export function downloadJsonFile(obj, filename) {
 }
 
 export function triggerBrowserPrint(paper = 'A4', orientation = 'portrait') {
+  refreshSheetFootersInRoot(document);
   const dims = getPageDimensions(paper, orientation);
   let styleEl = document.getElementById('dynamic-page-style');
   if (!styleEl) {
@@ -53,6 +65,7 @@ async function buildPdfFromPageNodes(pages, paper = 'A4', orientation = 'portrai
   sandbox.style.background = '#ffffff';
   sandbox.style.zIndex = '-1';
   document.body.appendChild(sandbox);
+  const footerMeta = formatPrintFooterParts(new Date());
 
   try {
     for (let i = 0; i < pages.length; i++) {
@@ -61,6 +74,10 @@ async function buildPdfFromPageNodes(pages, paper = 'A4', orientation = 'portrai
       clone.style.margin = '0';
       clone.style.boxShadow = 'none';
       clone.style.transform = 'none';
+      const fl = clone.querySelector('.sheet-footer-left');
+      const fr = clone.querySelector('.sheet-footer-right');
+      if (fl) fl.textContent = footerMeta.leftText;
+      if (fr) fr.textContent = footerMeta.rightText;
       sandbox.innerHTML = '';
       sandbox.appendChild(clone);
 
@@ -356,6 +373,9 @@ export function exportToExcelXlsx({
       ''
     ]);
   }
+  const xlFooter = formatPrintFooterParts(new Date());
+  rekapAoa.push([]);
+  rekapAoa.push([xlFooter.leftText, '', '', '', '', '', '', '', '', xlFooter.rightText]);
   const wsRekap = XLSX.utils.aoa_to_sheet(rekapAoa);
   wsRekap['!cols'] = [
     { wch: 6 },
@@ -487,7 +507,8 @@ export async function exportToDocxNative({
     AlignmentType,
     ImageRun,
     PageOrientation,
-    PageBreak
+    PageBreak,
+    Footer
   } = D;
 
   const paper = options.paper || 'A4';
@@ -500,8 +521,9 @@ export async function exportToDocxNative({
     orientation: orientation === 'landscape' ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT
   };
   const pageMargins = {
-    top: mmToTwips(12),
-    bottom: mmToTwips(12),
+    top: mmToTwips(11),
+    bottom: mmToTwips(14),
+    footer: mmToTwips(6),
     left: mmToTwips(14),
     right: mmToTwips(14)
   };
@@ -1134,6 +1156,55 @@ export async function exportToDocxNative({
     }
   }
 
+  const docxFooterMeta = formatPrintFooterParts(new Date());
+  const footerBorders = {
+    ...noBorders,
+    top: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    insideVertical: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
+  };
+  const docxFooter = new Footer({
+    children: [
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        borders: footerBorders,
+        rows: [
+          new TableRow({
+            children: [
+              new TableCell({
+                width: { size: 55, type: WidthType.PERCENTAGE },
+                borders: footerBorders,
+                children: [
+                  pText(docxFooterMeta.leftText, {
+                    align: AlignmentType.LEFT,
+                    bold: true,
+                    size: 14,
+                    color: '475569',
+                    before: 40,
+                    after: 0
+                  })
+                ]
+              }),
+              new TableCell({
+                width: { size: 45, type: WidthType.PERCENTAGE },
+                borders: footerBorders,
+                children: [
+                  pText(docxFooterMeta.rightText, {
+                    align: AlignmentType.RIGHT,
+                    size: 14,
+                    color: '475569',
+                    before: 40,
+                    after: 0
+                  })
+                ]
+              })
+            ]
+          })
+        ]
+      })
+    ]
+  });
+
   const doc = new Document({
     sections: [
       {
@@ -1142,6 +1213,9 @@ export async function exportToDocxNative({
             size: pageSizeConfig,
             margin: pageMargins
           }
+        },
+        footers: {
+          default: docxFooter
         },
         children: allChildren
       }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'simpip-smpn1-v1.6.1';
+const CACHE_NAME = 'simpip-smpn1-v1.7.0';
 
 const CORE_ASSETS = [
   './',

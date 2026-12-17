@@ -1,5 +1,5 @@
 {
-  "version": "1.6.1",
-  "releasedAt": "2026-12-16",
-  "notes": "URL Cloud GAS & nomor WhatsApp petugas PIP (Pak Ilyas, Bu Auliya, Bu Rika) sudah aktif bawaan tanpa perlu setting ulang di HP siswa."
+  "version": "1.7.0",
+  "releasedAt": "2026-12-17",
+  "notes": "Footer standar di semua dokumen cetak (Print, PDF, Word DOCX, Excel): rata kiri nama aplikasi + tahun dinamis, rata kanan hari/tanggal/tahun/waktu cetak atau unduh."
 }

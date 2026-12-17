@@ -173,6 +173,26 @@ export function esc(val) {
     .replace(/'/g, '&#39;');
 }
 
+const PRINT_DAYS_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const PRINT_MONTHS_ID = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
+
+export function formatPrintFooterParts(date = new Date()) {
+  const dt = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  const year = dt.getFullYear();
+  const dayName = PRINT_DAYS_ID[dt.getDay()] || '';
+  const dd = String(dt.getDate()).padStart(2, '0');
+  const monthName = PRINT_MONTHS_ID[dt.getMonth()] || '';
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return {
+    leftText: 'SIM-PIP SMPN 1 Gondang by Ilyas Auliya Alqarany @' + year,
+    rightText: dayName + ', ' + dd + ' ' + monthName + ' ' + year + ', ' + hh + ':' + mm + ' WIB'
+  };
+}
+
 function pageWrap(innerHtml, opts = {}) {
   const paper = opts.paper || 'A4';
   const orientation = opts.orientation || 'portrait';
@@ -180,6 +200,7 @@ function pageWrap(innerHtml, opts = {}) {
   const dims = getPageDimensions(paper, orientation);
   const scaleRatio = Math.max(0.75, Math.min(1.1, scale / 100));
   const extraClass = opts.pageClass ? ' ' + opts.pageClass : '';
+  const footerMeta = formatPrintFooterParts(new Date());
 
   return [
     '<section class="sheet-page', extraClass, '" data-paper="', esc(paper), '" data-orient="', esc(orientation), '" ',
@@ -187,6 +208,10 @@ function pageWrap(innerHtml, opts = {}) {
     '<div class="sheet-inner" style="zoom:', scaleRatio, ';">',
     innerHtml,
     '</div>',
+    '<footer class="sheet-footer">',
+    '  <span class="sheet-footer-left">', esc(footerMeta.leftText), '</span>',
+    '  <span class="sheet-footer-right">', esc(footerMeta.rightText), '</span>',
+    '</footer>',
     '</section>'
   ].join('');
 }
@@ -293,8 +318,7 @@ export function renderSuratKeterangan(student, profil, opts = {}) {
     '<p class="doc-para doc-justify">',
     'Demikian Surat Keterangan ini dibuat untuk persyaratan Pembukaan Rekening / Pencairan penerimaan PIP, dan dapat dipergunakan seperlunya.',
     '</p>',
-    renderTtdBlock(profil, profil.tglSuratKet, opts),
-    '<div class="doc-footer-meta">Dicetak melalui SIM-PIP ', esc(profil.nomenklatur), ' &bull; ', esc(new Date().toLocaleDateString('id-ID')), '</div>'
+    renderTtdBlock(profil, profil.tglSuratKet, opts)
   ].join('');
   return pageWrap(html, opts);
 }

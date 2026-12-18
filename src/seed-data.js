@@ -42,7 +42,7 @@ export const DEFAULT_PROFIL_SEKOLAH = {
   gasWebhookUrl: 'https://script.google.com/macros/s/AKfycbxppRDqUmiMajeCWVAi0JUcnnZls2DvFBTKKzO9KGJYfd3U-KPNo1XeDFBJnmjNht-vug/exec',
   gasToken: 'PIP-SMPN1-2026',
   operatorPin: DEFAULT_ADMIN_PIN,
-  catatanTambahan: 'Laporan dibuat rangkap 2. Dikumpulkan di Bu Auliya, Bu Rika Drastistiyantika, atau Pak Ilyas.',
+  catatanTambahan: 'Laporan dibuat rangkap 2. Dikumpulkan di Bu Auliya, Bu Rika Dratistriyantika, atau Pak Ilyas.',
   stempelAktifDefault: true,
   timPengelola: [
     { no: 1, nama: 'Drs. SUTRISNO SLAMET, M.Pd.', jabatanDinas: 'Kepala Sekolah', jabatanTim: 'Penanggung Jawab' },

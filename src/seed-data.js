@@ -48,7 +48,7 @@ export const DEFAULT_PROFIL_SEKOLAH = {
     { no: 1, nama: 'Drs. SUTRISNO SLAMET, M.Pd.', jabatanDinas: 'Kepala Sekolah', jabatanTim: 'Penanggung Jawab' },
     { no: 2, nama: 'Ilyas, S.Pd.', jabatanDinas: 'Guru', jabatanTim: 'Ketua' },
     { no: 3, nama: 'Auliya Maghfiroh, S.PdI.', jabatanDinas: 'Guru', jabatanTim: 'Bendahara / Merangkap Anggota' },
-    { no: 4, nama: 'Rika Drastistiyantika', jabatanDinas: 'Tenaga Kependidikan', jabatanTim: 'Anggota' },
+    { no: 4, nama: 'Rika Dratistriyantika', jabatanDinas: 'Tenaga Kependidikan', jabatanTim: 'Anggota' },
     { no: 5, nama: 'Agus Khakam', jabatanDinas: 'Tenaga Kependidikan', jabatanTim: 'Operator Dapodik' }
   ]
 };

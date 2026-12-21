@@ -1,4 +1,5 @@
 import { computeUsageTotals, createDefaultBerkas, createDefaultUsage, formatRupiah, getBerkasReadiness } from './db.js';
+import { DEFAULT_SK_TIM_CONFIG } from './seed-data.js';
 import { formatPrintFooterParts, getPageDimensions, PAPER_PROFILES } from './templates.js';
 
 function refreshSheetFootersInRoot(rootEl, now = new Date()) {
@@ -188,7 +189,8 @@ export async function sendNotificationPdfToParent({
     `- Nominal: ${formatRupiah(student.nominal)}`,
     `- Keterangan: ${student.keteranganPencairan || '-'}`,
     ``,
-    `Mohon cek file PDF terlampir dan siapkan berkas pendukung (FK KTP Bapak/Ibu atas-bawah 1 halaman, FK KK, FK Akta Lahir).`
+    `Mohon cek file PDF terlampir dan siapkan berkas pendukung (FK KTP Bapak/Ibu atas-bawah 1 halaman, FK KK, FK Akta Lahir).`,
+    `Syarat wajib foto yang diunggah: seluruh foto harus *FOKUS/JELAS, LURUS PRESISI, TIDAK MIRING/TERBALIK*, dan tidak terpotong.`
   ];
   if (!isNominasi && student.nisn) {
     lines.push(``);
@@ -528,12 +530,22 @@ export async function exportToDocxNative({
     right: mmToTwips(14)
   };
 
-  // Preload static PNG assets
-  const [logoMojBytes, logoSmpBytes, bannerBytes, stempelBytes] = await Promise.all([
-    fetchImageBytes('./assets/img/logo-mojokerto.png'),
-    fetchImageBytes('./assets/img/logo-smpn1.png'),
+  const loadDocxImage = async (customDataUrl, fallbackPath) => {
+    const parsed = dataUrlToBytes(customDataUrl);
+    if (parsed) {
+      const sz = await getImageNaturalSize(customDataUrl);
+      return { bytes: parsed.bytes, type: parsed.type, naturalW: sz.w, naturalH: sz.h };
+    }
+    const bytes = await fetchImageBytes(fallbackPath);
+    return { bytes, type: 'png', naturalW: 200, naturalH: 200 };
+  };
+
+  // Preload custom or default brand/stamp assets
+  const [logoMojAsset, logoSmpAsset, bannerBytes, stempelAsset] = await Promise.all([
+    loadDocxImage(profil.logoKabDataUrl, './assets/img/logo-mojokerto.png'),
+    loadDocxImage(profil.logoSekolahDataUrl, './assets/img/logo-smpn1.png'),
     fetchImageBytes('./assets/img/banner-pemanfaatan.png'),
-    fetchImageBytes('./assets/img/stempel-ttd.png')
+    loadDocxImage(profil.stempelTtdDataUrl, './assets/img/stempel-ttd.png')
   ]);
 
   const noBorders = {
@@ -586,8 +598,8 @@ export async function exportToDocxNative({
                   alignment: AlignmentType.CENTER,
                   children: [
                     new ImageRun({
-                      type: 'png',
-                      data: logoMojBytes,
+                      type: logoMojAsset.type,
+                      data: logoMojAsset.bytes,
                       transformation: { width: 52, height: 64 }
                     })
                   ]
@@ -613,8 +625,8 @@ export async function exportToDocxNative({
                   alignment: AlignmentType.CENTER,
                   children: [
                     new ImageRun({
-                      type: 'png',
-                      data: logoSmpBytes,
+                      type: logoSmpAsset.type,
+                      data: logoSmpAsset.bytes,
                       transformation: { width: 52, height: 64 }
                     })
                   ]
@@ -666,8 +678,8 @@ export async function exportToDocxNative({
               alignment: AlignmentType.LEFT,
               children: [
                 new ImageRun({
-                  type: 'png',
-                  data: stempelBytes,
+                  type: stempelAsset.type,
+                  data: stempelAsset.bytes,
                   transformation: { width: 120, height: 92 }
                 })
               ]
@@ -794,7 +806,7 @@ export async function exportToDocxNative({
       18
     ),
     pText(
-      'NB: ATM & Buku Tabungan disimpan jangan sampai hilang. Mohon membuat laporan pembukuan pemanfaatan dana PIP (terlampir) rangkap 2 dilampiri foto pegang uang & struk, nota & foto barang, FK Akta Lahir, FK KTP Bapak/Ibu (atas-bawah 1 halaman), dan FK KK.',
+      'NB: ATM & Buku Tabungan disimpan jangan sampai hilang. Mohon membuat laporan pembukuan pemanfaatan dana PIP (terlampir) rangkap 2 dilampiri foto pegang uang & struk, nota & foto barang, FK Akta Lahir, FK KTP Bapak/Ibu (atas-bawah 1 halaman), dan FK KK. Syarat foto: wajib FOKUS/JELAS, LURUS PRESISI, TIDAK MIRING/TERBALIK, dan tidak terpotong.',
       { size: 17, italic: true, before: 50, after: 50 }
     ),
     makeTtdTable(profil.tglSuratPemberitahuan || profil.tglSuratKet, profil.jabatanSingkat, profil.kepalaSekolah, profil.nipKepalaSekolah),
@@ -817,7 +829,7 @@ export async function exportToDocxNative({
     pText('Mojokerto, ...................... 2026     Wali Murid: ( .............................. )', { align: AlignmentType.RIGHT, size: 17 })
   ];
 
-  const buildFormDanaChildren = (s, u) => {
+  const buildFormDanaChildren = async (s, u, b) => {
     const totals = computeUsageTotals(u, s.nominal);
     const items = (u.items || []).filter((it) => Number(it.jumlah) > 0 || (it.uraian && it.uraian.trim()));
     const rows = [
@@ -862,6 +874,51 @@ export async function exportToDocxNative({
       })
     );
 
+    const waliTtdParsed = b && b.ttdWali ? dataUrlToBytes(b.ttdWali) : null;
+    const waliTtdChildren = [
+      pText(u.tanggalLaporan || 'Mojokerto, ................. 2026', { align: AlignmentType.CENTER, size: 18, after: 10 }),
+      pText('Mengetahui, Wali Murid,', { align: AlignmentType.CENTER, size: 18, after: 10 })
+    ];
+    if (waliTtdParsed) {
+      const sz = await getImageNaturalSize(b.ttdWali);
+      const fit = fitDimensions(sz.w, sz.h, 130, 48);
+      waliTtdChildren.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new ImageRun({ type: waliTtdParsed.type, data: waliTtdParsed.bytes, transformation: fit })]
+        })
+      );
+    } else {
+      waliTtdChildren.push(pText('', { after: 240 }));
+    }
+    waliTtdChildren.push(pText(`( ${u.namaWaliPenandatangan || '.........................'} )`, { align: AlignmentType.CENTER, bold: true, size: 18 }));
+
+    const bottomSignTable = new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      borders: { ...noBorders, insideHorizontal: noBorders.top, insideVertical: noBorders.top },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              width: { size: 58, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              children: [
+                pText(
+                  'Lampiran (melekat di bawah): 1. Foto pegang uang & struk; 2. Foto nota & barang; 3. FK KTP Bapak/Ibu (atas-bawah 1 hal); 4. FK KK & Akta Lahir.',
+                  { size: 17, before: 40, after: 40 }
+                )
+              ]
+            }),
+            new TableCell({
+              width: { size: 42, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              children: waliTtdChildren
+            })
+          ]
+        })
+      ]
+    });
+
     return [
       pText('LAMPIRAN PEMBUKUAN PEMASUKAN DAN PENGELUARAN', { align: AlignmentType.CENTER, bold: true, size: 22, after: 10 }),
       pText(`DANA PIP TAHUN AJARAN ${profil.tahunPelajaran} • Semester ${s.semesterId}`, { align: AlignmentType.CENTER, size: 19, after: 80 }),
@@ -880,14 +937,8 @@ export async function exportToDocxNative({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows
       }),
-      pText(
-        'Lampiran (melekat di bawah): 1. Foto pegang uang & struk; 2. Foto nota & barang; 3. FK KTP Bapak/Ibu (atas-bawah 1 hal); 4. FK KK & Akta Lahir.',
-        { size: 17, before: 80, after: 40 }
-      ),
-      pText(
-        `${u.tanggalLaporan || 'Mojokerto, ................. 2026'}   |   Wali Murid: ( ${u.namaWaliPenandatangan || '.........................'} )`,
-        { align: AlignmentType.RIGHT, bold: true, size: 18, before: 80 }
-      )
+      pText('', { after: 40 }),
+      bottomSignTable
     ];
   };
 
@@ -1063,11 +1114,26 @@ export async function exportToDocxNative({
       pText(`${profil.namaSekolah} | ${profil.alamat} | Email: ${profil.email}`, { align: AlignmentType.CENTER, size: 18 })
     );
   } else if (jenis === 'sk_tim') {
+    const skCfg = { ...DEFAULT_SK_TIM_CONFIG, ...(profil.skTimConfig || {}) };
+    const tahunPel = profil.tahunPelajaran || '2026/2027';
+    const fillYear = (txt) => String(txt || '').replace(/\{TAHUN\}/g, tahunPel);
+    const tugasItems = Array.isArray(skCfg.tugasTim) && skCfg.tugasTim.length ? skCfg.tugasTim : DEFAULT_SK_TIM_CONFIG.tugasTim;
     allChildren.push(
       makeKopTable(),
       pText(`KEPUTUSAN KEPALA ${profil.namaSekolah}`, { align: AlignmentType.CENTER, bold: true, size: 22, before: 100, after: 10 }),
-      pText(profil.noSuratTimPip || 'Nomor : 800/119/416-101.47/2026', { align: AlignmentType.CENTER, size: 19, after: 60 }),
-      pText(`Tentang Penetapan TIM Pengelola Program GNOTA Mandiri dan PIP Tahun Pelajaran ${profil.tahunPelajaran}`, { align: AlignmentType.CENTER, bold: true, size: 19, after: 80 }),
+      pText(profil.noSuratTimPip || 'Nomor : 800/119/416-101.47/2026', { align: AlignmentType.CENTER, size: 19, after: 40 }),
+      pText(`${skCfg.tentang} Tahun Pelajaran ${tahunPel}`, { align: AlignmentType.CENTER, bold: true, size: 19, after: 60 }),
+      makeKvTable([
+        ['Menimbang', fillYear(skCfg.menimbang)],
+        ['Mengingat', fillYear(skCfg.mengingat)],
+        ['Memperhatikan', fillYear(skCfg.memperhatikan)],
+        ['Pertama', fillYear(skCfg.diktumPertama)],
+        ['Kedua', fillYear(skCfg.diktumKedua)],
+        ['Ketiga', fillYear(skCfg.diktumKetiga)],
+        ['Keempat', fillYear(skCfg.diktumKeempat)],
+        ['Kelima', fillYear(skCfg.diktumKelima)]
+      ], 17),
+      pText('SUSUNAN TIM PENGELOLA:', { bold: true, size: 19, before: 80, after: 40 }),
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [
@@ -1077,15 +1143,17 @@ export async function exportToDocxNative({
             )
           }),
           ...(profil.timPengelola || []).map(
-            (t) =>
+            (t, idx) =>
               new TableRow({
-                children: [String(t.no), t.nama, t.jabatanDinas, t.jabatanTim].map(
+                children: [String(t.no || idx + 1), t.nama, t.jabatanDinas, t.jabatanTim].map(
                   (v) => new TableCell({ borders: thinBorder, children: [pText(v, { size: 18 })] })
                 )
               })
           )
         ]
       }),
+      pText('TUGAS TIM PENGELOLA:', { bold: true, size: 19, before: 80, after: 30 }),
+      ...tugasItems.map((tg, idx) => pText(`${idx + 1}. ${tg}`, { size: 17, after: 15 })),
       makeTtdTable(`Gondang, ${profil.tglSuratTimPip || '13 Juli 2026'}`, 'Kepala SMPN 1 Gondang,', profil.kepalaDefinitif || profil.kepalaSekolah, profil.nipDefinitif || profil.nipKepalaSekolah)
     );
   } else if (jenis === 'instrumen_monev') {
@@ -1113,13 +1181,13 @@ export async function exportToDocxNative({
       } else if (jenis === 'surat_pemberitahuan') {
         allChildren.push(...buildPoChildren(s));
       } else if (jenis === 'form_dana_saja') {
-        allChildren.push(...buildFormDanaChildren(s, u));
+        allChildren.push(...(await buildFormDanaChildren(s, u, b)));
       } else if (jenis === 'foto_laporan_saja') {
         allChildren.push(...(await buildFotoChildren(s, b)));
       } else if (jenis === 'berkas_pendukung_saja') {
         allChildren.push(...(await buildBerkasChildren(s, b)));
       } else if (jenis === 'form_dana_berkas') {
-        allChildren.push(...buildFormDanaChildren(s, u));
+        allChildren.push(...(await buildFormDanaChildren(s, u, b)));
         pushPageBreak(allChildren);
         allChildren.push(...(await buildFotoChildren(s, b)));
         pushPageBreak(allChildren);
@@ -1147,7 +1215,7 @@ export async function exportToDocxNative({
         }
         allChildren.push(...buildPoChildren(s));
         pushPageBreak(allChildren);
-        allChildren.push(...buildFormDanaChildren(s, u));
+        allChildren.push(...(await buildFormDanaChildren(s, u, b)));
         pushPageBreak(allChildren);
         allChildren.push(...(await buildFotoChildren(s, b)));
         pushPageBreak(allChildren);

@@ -1,4 +1,4 @@
-import { DEFAULT_ADMIN_PIN, DEFAULT_AGENDA_PIP, DEFAULT_PROFIL_SEKOLAH, RAW_SEED_DATA } from './seed-data.js';
+import { DEFAULT_ADMIN_PIN, DEFAULT_AGENDA_PIP, DEFAULT_PROFIL_SEKOLAH, DEFAULT_SK_TIM_CONFIG, RAW_SEED_DATA } from './seed-data.js';
 
 const DB_NAME = 'SimPipSmpn1GondangDB';
 const DB_VERSION = 2;
@@ -288,6 +288,16 @@ export async function initDatabase(forceRefresh = false) {
       waPetugasIlyas: profil.waPetugasIlyas || DEFAULT_PROFIL_SEKOLAH.waPetugasIlyas,
       waPetugasAuliya: profil.waPetugasAuliya || DEFAULT_PROFIL_SEKOLAH.waPetugasAuliya,
       waPetugasRika: profil.waPetugasRika || DEFAULT_PROFIL_SEKOLAH.waPetugasRika,
+      waTimList: Array.isArray(profil.waTimList) && profil.waTimList.length
+        ? profil.waTimList
+        : DEFAULT_PROFIL_SEKOLAH.waTimList.map((item) => ({ ...item })),
+      skTimConfig: { ...DEFAULT_SK_TIM_CONFIG, ...(profil.skTimConfig || {}) },
+      timPengelola: Array.isArray(profil.timPengelola) && profil.timPengelola.length
+        ? profil.timPengelola
+        : DEFAULT_PROFIL_SEKOLAH.timPengelola.map((t) => ({ ...t })),
+      logoKabDataUrl: profil.logoKabDataUrl || '',
+      logoSekolahDataUrl: profil.logoSekolahDataUrl || '',
+      stempelTtdDataUrl: profil.stempelTtdDataUrl || '',
       operatorPin: profil.operatorPin || DEFAULT_ADMIN_PIN,
       id: 'default'
     };
@@ -376,6 +386,9 @@ export function createDefaultBerkas(studentId) {
     ktpIbu: '',
     kartuKeluarga: '',
     aktaLahir: '',
+    ttdWali: '',
+    verifiedTim: false,
+    catatanTim: '',
     modeBerkas: 'satuhalaman',
     updatedAt: ''
   };
@@ -458,6 +471,9 @@ export function getBerkasReadiness(studentId) {
   const hasKtp = Boolean(b && (b.ktpBapak || b.ktpIbu));
   const hasKk = Boolean(b && b.kartuKeluarga);
   const hasAkta = Boolean(b && b.aktaLahir);
+  const hasTtdWali = Boolean(b && b.ttdWali);
+  const verifiedTim = Boolean(b && b.verifiedTim);
+  const catatanTim = String((b && b.catatanTim) || '');
 
   const fotoCount = [hasFotoUang, hasFotoStruk, hasFotoNota, hasFotoBarang].filter(Boolean).length;
   const docCount = [hasKtp, hasKk, hasAkta].filter(Boolean).length;
@@ -472,6 +488,9 @@ export function getBerkasReadiness(studentId) {
     fotoCount,
     docCount,
     hasUsageInput,
+    hasTtdWali,
+    verifiedTim,
+    catatanTim,
     hasKtp,
     hasKk,
     hasAkta,
@@ -802,10 +821,12 @@ export async function importBackupJson(payload, mode = 'merge') {
     if (payload.berkas) {
       const existing = memCache.berkasMap.get(payload.student.id) || createDefaultBerkas(payload.student.id);
       const mergedBerkas = { ...existing };
-      for (const k of ['fotoPegangUang', 'fotoStruk', 'fotoNota', 'fotoBarang', 'ktpBapak', 'ktpIbu', 'kartuKeluarga', 'aktaLahir']) {
+      for (const k of ['fotoPegangUang', 'fotoStruk', 'fotoNota', 'fotoBarang', 'ktpBapak', 'ktpIbu', 'kartuKeluarga', 'aktaLahir', 'ttdWali']) {
         if (payload.berkas[k]) mergedBerkas[k] = payload.berkas[k];
       }
       if (payload.berkas.modeBerkas) mergedBerkas.modeBerkas = payload.berkas.modeBerkas;
+      if (typeof payload.berkas.verifiedTim === 'boolean') mergedBerkas.verifiedTim = payload.berkas.verifiedTim;
+      if (payload.berkas.catatanTim) mergedBerkas.catatanTim = payload.berkas.catatanTim;
       await saveBerkas(mergedBerkas);
     }
     return { mode: 'student_sync', count: 1 };
@@ -860,7 +881,7 @@ export async function importBackupJson(payload, mode = 'merge') {
       const cur = memCache.berkasMap.get(b.siswaId) || createDefaultBerkas(b.siswaId);
       const merged = { ...cur };
       let changed = false;
-      for (const k of ['fotoPegangUang', 'fotoStruk', 'fotoNota', 'fotoBarang', 'ktpBapak', 'ktpIbu', 'kartuKeluarga', 'aktaLahir']) {
+      for (const k of ['fotoPegangUang', 'fotoStruk', 'fotoNota', 'fotoBarang', 'ktpBapak', 'ktpIbu', 'kartuKeluarga', 'aktaLahir', 'ttdWali']) {
         if (b[k] && (!cur[k] || (b.updatedAt && (!cur.updatedAt || b.updatedAt >= cur.updatedAt)))) {
           merged[k] = b[k];
           changed = true;
@@ -1179,4 +1200,72 @@ export async function changeOperatorPin({ oldPin, newPin }) {
 
   await saveProfil({ operatorPin: cleanNew });
   return { ok: true, cloudUpdated };
+}
+
+// =========================================================================
+// SINKRONISASI PENGATURAN PUBLIK (WA TIM PIP, SK TIM, LOGO & STEMPEL) KE CLOUD GAS
+// =========================================================================
+
+export function getTeamWaContacts(profil) {
+  const p = profil || memCache.profil || DEFAULT_PROFIL_SEKOLAH;
+  if (Array.isArray(p.waTimList) && p.waTimList.length) {
+    return p.waTimList.filter((item) => item && item.nama && item.wa);
+  }
+  return [
+    { id: 'wa-ilyas', nama: 'Pak Ilyas', jabatan: 'Ketua Tim PIP', wa: p.waPetugasIlyas || '628315882350' },
+    { id: 'wa-auliya', nama: 'Bu Auliya', jabatan: 'Bendahara PIP', wa: p.waPetugasAuliya || '6285748232833' },
+    { id: 'wa-rika', nama: 'Bu Rika', jabatan: 'Anggota Tim PIP', wa: p.waPetugasRika || '6282232531986' }
+  ];
+}
+
+export async function pushPublicProfilToGasCloud(gasUrl, gasToken, profilObj) {
+  const url = String(gasUrl || '').trim();
+  if (!url) return { ok: false, skipped: true };
+  const p = profilObj || memCache.profil || {};
+  const publicData = {
+    namaSekolah: p.namaSekolah,
+    nomenklatur: p.nomenklatur,
+    alamat: p.alamat,
+    telepon: p.telepon,
+    email: p.email,
+    namaBankUker: p.namaBankUker,
+    petugasPenyerahan: p.petugasPenyerahan,
+    waPetugasIlyas: p.waPetugasIlyas,
+    waPetugasAuliya: p.waPetugasAuliya,
+    waPetugasRika: p.waPetugasRika,
+    waTimList: getTeamWaContacts(p),
+    noSuratTimPip: p.noSuratTimPip,
+    tglSuratTimPip: p.tglSuratTimPip,
+    kepalaDefinitif: p.kepalaDefinitif,
+    nipDefinitif: p.nipDefinitif,
+    timPengelola: p.timPengelola || [],
+    skTimConfig: p.skTimConfig || DEFAULT_SK_TIM_CONFIG,
+    logoKabDataUrl: p.logoKabDataUrl || '',
+    logoSekolahDataUrl: p.logoSekolahDataUrl || '',
+    stempelTtdDataUrl: p.stempelTtdDataUrl || ''
+  };
+  const res = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'savePublicProfil',
+      token: String(gasToken || '').trim(),
+      publicProfil: publicData
+    })
+  });
+  if (!res.ok) throw new Error(`Gagal menyimpan pengaturan publik ke Cloud (HTTP ${res.status}).`);
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || 'Server Cloud menolak simpan pengaturan publik.');
+  return json;
+}
+
+export async function pullPublicProfilFromGasCloud(gasUrl, gasToken) {
+  const url = String(gasUrl || '').trim();
+  if (!url) return { ok: false, skipped: true };
+  const sep = url.includes('?') ? '&' : '?';
+  const res = await fetch(`${url}${sep}action=publicMeta&token=${encodeURIComponent(gasToken || '')}`);
+  if (!res.ok) return { ok: false };
+  const json = await res.json();
+  if (!json.ok || !json.publicProfil) return { ok: false };
+  await saveProfil(json.publicProfil);
+  return { ok: true, publicProfil: memCache.profil };
 }

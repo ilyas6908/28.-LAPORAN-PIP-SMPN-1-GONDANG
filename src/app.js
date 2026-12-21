@@ -5,10 +5,13 @@ import {
   deleteAgenda,
   deleteAgendaFromGasCloud,
   getAllAgendas,
+  getTeamWaContacts,
   getUpcomingAgendas,
   pullAgendasFromGasCloud,
+  pullPublicProfilFromGasCloud,
   pullReportsFromGasCloud,
   pushAgendaToGasCloud,
+  pushPublicProfilToGasCloud,
   saveAgenda,
   submitReportToGasCloud,
   verifyOperatorPin,
@@ -41,6 +44,7 @@ import {
   saveWali,
   validatePenggunaanDana
 } from './db.js';
+import { DEFAULT_PROFIL_SEKOLAH, DEFAULT_SK_TIM_CONFIG } from './seed-data.js';
 import {
   buildStudentPortalUrl,
   downloadJsonFile,
@@ -54,6 +58,8 @@ import {
   triggerBrowserPrint
 } from './exporters.js';
 import {
+  adjustPhotoPrecision,
+  compressBrandAssetFile,
   compressImageFile,
   inspectSpreadsheetFile,
   parseSheetToStudentRows,
@@ -77,7 +83,7 @@ import {
   renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 
 const state = {
   activeTab: 'dashboard',
@@ -147,8 +153,18 @@ function closeModal() {
   modalRoot.innerHTML = '';
 }
 
+function applyBrandLogosToShell() {
+  const cache = getCache();
+  const profil = (cache && cache.profil) || {};
+  const brandImg = document.getElementById('brand-logo-img');
+  if (brandImg) {
+    brandImg.src = profil.logoSekolahDataUrl || './assets/img/logo-smpn1.png';
+  }
+  const sliderRoot = document.getElementById('partner-slider-root');
+  if (sliderRoot) renderPartnerLogoSlider(sliderRoot, profil);
+}
+
 const ADMIN_ONLY_TABS = new Set([
-  'dashboard',
   'siswa',
   'cetak',
   'nominasi',
@@ -487,25 +503,89 @@ function renderDashboardView() {
   const cache = getCache();
   const stats = computeDashboardStats();
   const profil = cache.profil;
-  const upcomingAgendas = getUpcomingAgendas({ includeTeamOnly: true, maxDaysAhead: 45 });
+  const unlocked = isOperatorUnlocked();
+  const upcomingAgendas = getUpcomingAgendas({ includeTeamOnly: unlocked, maxDaysAhead: 45 });
   const bannerHtml = renderUpcomingAgendaBannerHtml(upcomingAgendas, {
-    isStudentPortal: false,
+    isStudentPortal: !unlocked,
     gasConfigured: Boolean(String(profil.gasWebhookUrl || '').trim())
   });
+
+  const headActionsHtml = unlocked
+    ? [
+        '<div class="btn-row">',
+        '  <button class="btn btn-emerald" id="dash-go-cetak">Buka Pusat Cetak A4/F4</button>',
+        '  <button class="btn btn-primary" id="dash-go-siswa">Kelola Foto &amp; Dana Siswa</button>',
+        '  <button class="btn" id="dash-go-lapor">Lihat Portal Siswa</button>',
+        '</div>'
+      ].join('')
+    : [
+        '<div class="btn-row">',
+        '  <button class="btn btn-emerald" id="dash-go-lapor">Buka Portal Lapor Siswa</button>',
+        '  <button class="btn btn-primary" id="dash-go-petunjuk">Petunjuk Pengisian</button>',
+        '  <button class="btn" id="dash-go-login">Login Tim PIP</button>',
+        '</div>'
+      ].join('');
+
+  const bottomSectionsHtml = unlocked
+    ? [
+        '<div class="grid-2">',
+        '  <div class="card">',
+        '    <div class="card-title">Akses Cepat Dokumen Siap Cetak</div>',
+        '    <div class="btn-row" style="flex-direction:column; align-items:stretch;">',
+        '      <button class="btn" data-quick-doc="paket_lengkap"><strong>1. Paket Lengkap Laporan Per Siswa / Massal 55 Anak</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+        '      <button class="btn" data-quick-doc="surat_keterangan"><strong>2. Surat Keterangan Penerima PIP</strong> <span class="badge badge-blue">A4 Portrait</span></button>',
+        '      <button class="btn" data-quick-doc="surat_pemberitahuan"><strong>3. Surat Pemberitahuan Ortu (+ Slip Potong)</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+        '      <button class="btn" data-quick-doc="form_dana_berkas"><strong>4. Form Penggunaan Dana + Foto + Berkas 1 Halaman</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+        '      <button class="btn" data-quick-doc="sk_nominasi_aktivasi"><strong>5. SK Nominasi: Surat Aktivasi &amp; Tanda Terima</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
+        '      <button class="btn" data-quick-doc="daftar_penerima_kolektif"><strong>6. Daftar Penerima PIP Kolektif 55 Siswa</strong> <span class="badge badge-warn">F4 Landscape</span></button>',
+        '    </div>',
+        '  </div>',
+        '  <div class="card">',
+        '    <div class="card-title">Saran Presisi Kertas (A4 / F4 &mdash; Portrait &amp; Landscape)</div>',
+        '    <div class="table-wrap">',
+        '      <table class="data-table">',
+        '        <thead><tr><th>Dokumen</th><th>Saran Terbaik</th><th>Alasan Teknis</th></tr></thead>',
+        '        <tbody>',
+        '          <tr><td><strong>Surat Keterangan PIP</strong></td><td><span class="badge badge-blue">A4 Portrait</span></td><td>Pas 1 halaman tanpa memotong stempel &amp; TTD kepala sekolah.</td></tr>',
+        '          <tr><td><strong>Surat Pemberitahuan Ortu</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Memuat kop, rincian rekening, infografik, &amp; slip potong bawah secara lega.</td></tr>',
+        '          <tr><td><strong>Form Dana + Foto + Berkas</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Berkas 1 halaman (KTP Bapak-Ibu atas-bawah + KK + Akta) lebih tajam terbaca.</td></tr>',
+        '          <tr><td><strong>Daftar 55 Siswa &amp; SK Nominasi</strong></td><td><span class="badge badge-warn">F4 Landscape</span></td><td>Menampung banyak kolom (NISN, NIK, Rekening, VA, SK) tanpa font mengecil.</td></tr>',
+        '        </tbody>',
+        '      </table>',
+        '    </div>',
+        '  </div>',
+        '</div>'
+      ].join('')
+    : [
+        '<div class="grid-2">',
+        '  <div class="card">',
+        '    <div class="card-title">Portal Lapor Mandiri Siswa / Wali Murid</div>',
+        '    <p style="font-size:0.86rem; color:var(--slate); margin-top:0;">Siswa penerima PIP dan Orang Tua dapat melaporkan penggunaan dana, mengunggah 4 foto bukti, berkas pendukung (KTP/KK/Akta), serta membubuhkan tanda tangan wali murid langsung lewat HP.</p>',
+        '    <div class="btn-row">',
+        '      <button type="button" class="btn btn-emerald" id="dash-student-open-portal">Mulai Lapor Sekarang &rarr;</button>',
+        '      <button type="button" class="btn btn-blue" id="dash-student-open-guide">Baca Panduan Lengkap</button>',
+        '    </div>',
+        '  </div>',
+        '  <div class="card">',
+        '    <div class="card-title">Ketentuan Foto Laporan &amp; Berkas Siswa</div>',
+        '    <div class="photo-rule-box" style="margin-bottom:0;">',
+        '      <strong>WAJIB FOKUS, PRESISI &amp; TIDAK MIRING:</strong><br>',
+        '      1. Seluruh foto (pegang uang, struk, nota, barang, KTP, KK, Akta) harus jelas terbaca &amp; tidak buram.<br>',
+        '      2. Posisi kamera sejajar dokumen (tegak lurus, tidak miring) dan seluruh sudut dokumen masuk dalam bingkai.<br>',
+        '      3. Pembubuhan Tanda Tangan Wali Murid dilakukan langsung pada Step 3 di Portal Siswa.',
+        '    </div>',
+        '  </div>',
+        '</div>'
+      ].join('');
 
   mainEl.innerHTML = [
     '<div class="page-head">',
     '  <div>',
-    '    <h1>Dashboard Laporan PIP &mdash; ', esc(profil.nomenklatur), '</h1>',
-    '    <p>Tahun Pelajaran ', esc(profil.tahunPelajaran), ' &bull; Plt. Kepsek: ', esc(profil.kepalaSekolah), '</p>',
+    '    <h1>Dashboard Statistik &amp; Agenda PIP &mdash; ', esc(profil.nomenklatur), '</h1>',
+    '    <p>Tahun Pelajaran ', esc(profil.tahunPelajaran), ' &bull; Plt./Kepala Sekolah: ', esc(profil.kepalaSekolah), '</p>',
     '  </div>',
-    '  <div class="btn-row">',
-    '    <button class="btn btn-emerald" id="dash-go-cetak">Buka Pusat Cetak A4/F4</button>',
-    '    <button class="btn btn-primary" id="dash-go-siswa">Kelola Foto &amp; Dana Siswa</button>',
-    '  </div>',
+    headActionsHtml,
     '</div>',
-
-    bannerHtml,
 
     '<div class="stats-grid">',
     '  <div class="stat-card">',
@@ -524,53 +604,30 @@ function renderDashboardView() {
     '    <div class="stat-sub">Perlu aktivasi rekening: ', stats.tahapAktivasi, ' penerima aktif</div>',
     '  </div>',
     '  <div class="stat-card">',
-    '    <div class="stat-label">Pengawasan Anti-Monev</div>',
-    '    <div class="stat-val">', stats.jumlahMonevWarn, ' Catatan</div>',
-    '    <div class="stat-sub">Total belanja terinput: <strong>', formatRupiah(stats.totalPengeluaranAll), '</strong></div>',
+    '    <div class="stat-label">', unlocked ? 'Pengawasan Anti-Monev' : 'Total Belanja Terinput', '</div>',
+    '    <div class="stat-val">', unlocked ? (stats.jumlahMonevWarn + ' Catatan') : formatRupiah(stats.totalPengeluaranAll), '</div>',
+    '    <div class="stat-sub">', unlocked ? ('Total belanja terinput: <strong>' + formatRupiah(stats.totalPengeluaranAll) + '</strong>') : 'Rekap pelaporan dana PIP sekolah secara transparan', '</div>',
     '  </div>',
     '</div>',
 
-    '<div class="grid-2">',
-    '  <div class="card">',
-    '    <div class="card-title">Akses Cepat Dokumen Siap Cetak</div>',
-    '    <div class="btn-row" style="flex-direction:column; align-items:stretch;">',
-    '      <button class="btn" data-quick-doc="paket_lengkap"><strong>1. Paket Lengkap Laporan Per Siswa / Massal 55 Anak</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
-    '      <button class="btn" data-quick-doc="surat_keterangan"><strong>2. Surat Keterangan Penerima PIP</strong> <span class="badge badge-blue">A4 Portrait</span></button>',
-    '      <button class="btn" data-quick-doc="surat_pemberitahuan"><strong>3. Surat Pemberitahuan Ortu (+ Slip Potong)</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
-    '      <button class="btn" data-quick-doc="form_dana_berkas"><strong>4. Form Penggunaan Dana + Foto + Berkas 1 Halaman</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
-    '      <button class="btn" data-quick-doc="sk_nominasi_aktivasi"><strong>5. SK Nominasi: Surat Aktivasi &amp; Tanda Terima</strong> <span class="badge badge-ok">F4 Portrait</span></button>',
-    '      <button class="btn" data-quick-doc="daftar_penerima_kolektif"><strong>6. Daftar Penerima PIP Kolektif 55 Siswa</strong> <span class="badge badge-warn">F4 Landscape</span></button>',
-    '    </div>',
+    '<div class="agenda-red-frame">',
+    '  <div class="agenda-red-head">',
+    '    <h2 class="agenda-red-title">&#128197; Agenda &amp; Jadwal Penting Kegiatan PIP Sekolah</h2>',
+    '    <span class="agenda-red-badge">', unlocked ? 'Kelola &amp; Bagikan Agenda (Tim PIP)' : 'Pengumuman Resmi Dapat Dibaca Siswa &amp; Wali', '</span>',
     '  </div>',
-
-    '  <div class="card">',
-    '    <div class="card-title">Kalender Agenda &amp; Pencatatan PIP <span class="badge badge-blue">Interaktif</span></div>',
-    '    <div id="dash-calendar-root"></div>',
-    '  </div>',
+    bannerHtml,
+    '  <div id="dash-calendar-root"></div>',
     '</div>',
 
-    '<div class="card">',
-    '  <div class="card-title">Saran Presisi Kertas (A4 / F4 &mdash; Portrait &amp; Landscape)</div>',
-    '  <div class="table-wrap">',
-    '    <table class="data-table">',
-    '      <thead><tr><th>Dokumen</th><th>Saran Terbaik</th><th>Alasan Teknis</th></tr></thead>',
-    '      <tbody>',
-    '        <tr><td><strong>Surat Keterangan PIP</strong></td><td><span class="badge badge-blue">A4 Portrait</span></td><td>Pas 1 halaman tanpa memotong stempel &amp; TTD kepala sekolah.</td></tr>',
-    '        <tr><td><strong>Surat Pemberitahuan Ortu</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Memuat kop, rincian rekening, infografik, &amp; slip potong bawah secara lega.</td></tr>',
-    '        <tr><td><strong>Form Dana + Foto + Berkas</strong></td><td><span class="badge badge-ok">F4 Portrait</span></td><td>Berkas 1 halaman (KTP Bapak-Ibu atas-bawah + KK + Akta) lebih tajam terbaca.</td></tr>',
-    '        <tr><td><strong>Daftar 55 Siswa &amp; SK Nominasi</strong></td><td><span class="badge badge-warn">F4 Landscape</span></td><td>Menampung banyak kolom (NISN, NIK, Rekening, VA, SK) tanpa font mengecil.</td></tr>',
-    '      </tbody>',
-    '    </table>',
-    '  </div>',
-    '</div>'
+    bottomSectionsHtml
   ].join('');
 
   mountCalendarGridWidget({
     containerEl: document.getElementById('dash-calendar-root'),
     calState: state.calendarState,
     cache,
-    editable: true,
-    includeTeamOnly: true,
+    editable: unlocked,
+    includeTeamOnly: unlocked,
     onSaveAgenda: async (payload) => {
       const saved = await saveAgenda(payload);
       const prof = getCache().profil || {};
@@ -623,8 +680,18 @@ function renderDashboardView() {
     });
   });
 
-  document.getElementById('dash-go-cetak').addEventListener('click', () => setActiveTab('cetak'));
-  document.getElementById('dash-go-siswa').addEventListener('click', () => setActiveTab('siswa'));
+  const bindClick = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
+  };
+  bindClick('dash-go-cetak', () => setActiveTab('cetak'));
+  bindClick('dash-go-siswa', () => setActiveTab('siswa'));
+  bindClick('dash-go-lapor', () => setActiveTab('lapor'));
+  bindClick('dash-go-petunjuk', () => setActiveTab('petunjuk'));
+  bindClick('dash-go-login', () => openOperatorLoginModal('dashboard'));
+  bindClick('dash-student-open-portal', () => setActiveTab('lapor'));
+  bindClick('dash-student-open-guide', () => setActiveTab('petunjuk'));
+
   mainEl.querySelectorAll('[data-quick-doc]').forEach((btn) => {
     btn.addEventListener('click', () => openInPrintCenter(btn.dataset.quickDoc));
   });
@@ -662,7 +729,13 @@ function renderSiswaView() {
         '<td><strong>' + formatRupiah(s.nominal) + '</strong><span class="sub-meta">' + esc(s.statusCair) + '</span></td>' +
         '<td>' +
         '  <span class="badge ' + badgeCls + '">' + esc(ready.status) + '</span>' +
-        '  <span class="sub-meta">Foto: ' + ready.fotoCount + '/4 &bull; Berkas: ' + ready.docCount + '/3</span>' +
+        '  <span class="sub-meta">Foto: ' + ready.fotoCount + '/4 &bull; Berkas: ' + ready.docCount + '/3 &bull; TTD: ' + (ready.hasTtdWali ? 'Ada' : 'Belum') + '</span>' +
+        (ready.verifiedTim
+          ? '<span class="verify-badge ok">Terverifikasi Tim</span>'
+          : (ready.hasUsageInput || ready.fotoCount > 0 || ready.docCount > 0)
+          ? '<span class="verify-badge pending">Perlu Cek Tim</span>'
+          : '') +
+        (ready.catatanTim ? '<span class="sub-meta" style="color:#991b1b;">Catatan: ' + esc(ready.catatanTim) + '</span>' : '') +
         (s.statusBerkasFisik && s.statusBerkasFisik !== 'Belum Setor' ? '<span class="badge badge-blue">' + esc(s.statusBerkasFisik) + (s.penerimaBerkasFisik ? ' (' + esc(s.penerimaBerkasFisik) + ')' : '') + '</span>' : '') +
         '  ' + monevNote +
         '</td>' +
@@ -928,6 +1001,229 @@ function openStudentFormModal(existing = null) {
 }
 
 // =========================================================================
+// SIGNATURE PAD WALI & PRECISION PHOTO EDITOR MODALS
+// =========================================================================
+
+function openWaliSignaturePadModal({ title = 'Tanda Tangan Wali Murid', initialDataUrl = '', onSave, onCancel }) {
+  openModal([
+    '<div class="modal-card" style="max-width:560px;">',
+    '  <div class="modal-header">',
+    '    <div><h2>', esc(title), '</h2><small>Tanda tangan langsung dengan jari (HP/Layar Sentuh) atau mouse di area putih berikut.</small></div>',
+    '    <button type="button" class="btn btn-sm" id="sig-close">Tutup</button>',
+    '  </div>',
+    '  <div class="modal-body">',
+    initialDataUrl
+      ? '<div class="alert alert-info" style="margin-bottom:0.65rem;"><strong>TTD Tersimpan Saat Ini:</strong><br><img src="' + initialDataUrl + '" alt="TTD Tersimpan" style="max-height:54px; margin-top:4px; border:1px solid #cbd5e1; background:#fff; padding:4px; border-radius:6px;"></div>'
+      : '',
+    '    <div class="sig-pad-wrap">',
+    '      <canvas id="sig-canvas" class="sig-pad-canvas" width="520" height="190"></canvas>',
+    '      <div class="sig-pad-actions">',
+    '        <button type="button" class="btn btn-sm" id="sig-clear">Bersihkan Kanvas</button>',
+    '        <span style="font-size:0.78rem; color:var(--slate);">Hasil disimpan transparan (PNG) agar rapi di atas garis pembukuan.</span>',
+    '      </div>',
+    '    </div>',
+    '  </div>',
+    '  <div class="modal-footer">',
+    '    <button type="button" class="btn" id="sig-cancel">Batal</button>',
+    '    <button type="button" class="btn btn-emerald" id="sig-save">Simpan Tanda Tangan</button>',
+    '  </div>',
+    '</div>'
+  ].join(''));
+
+  const canvas = document.getElementById('sig-canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#0f172a';
+
+  let drawing = false;
+  let hasStroke = false;
+
+  const getPoint = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) * canvas.width) / rect.width,
+      y: ((e.clientY - rect.top) * canvas.height) / rect.height
+    };
+  };
+
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    drawing = true;
+    hasStroke = true;
+    const pt = getPoint(e);
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    e.preventDefault();
+    const pt = getPoint(e);
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+  });
+  const stopDraw = (e) => {
+    if (!drawing) return;
+    drawing = false;
+    try { canvas.releasePointerCapture(e.pointerId); } catch {}
+  };
+  canvas.addEventListener('pointerup', stopDraw);
+  canvas.addEventListener('pointercancel', stopDraw);
+
+  document.getElementById('sig-clear').addEventListener('click', () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hasStroke = false;
+  });
+
+  const handleCancel = () => {
+    if (onCancel) onCancel();
+    else closeModal();
+  };
+  document.getElementById('sig-close').addEventListener('click', handleCancel);
+  document.getElementById('sig-cancel').addEventListener('click', handleCancel);
+
+  document.getElementById('sig-save').addEventListener('click', () => {
+    if (!hasStroke) {
+      showToast('Silakan goreskan tanda tangan di kanvas terlebih dahulu.', true);
+      return;
+    }
+    const pngDataUrl = canvas.toDataURL('image/png');
+    if (onSave) onSave(pngDataUrl);
+  });
+}
+
+function openPhotoPrecisionModal({ title = 'Edit Presisi Foto', dataUrl, onApply, onCancel }) {
+  if (!dataUrl) return;
+  const opts = {
+    rotateDeg: 0,
+    cropTop: 0,
+    cropBottom: 0,
+    cropLeft: 0,
+    cropRight: 0,
+    brightness: 100,
+    contrast: 105,
+    maxDim: 1400
+  };
+  let previewTimer = null;
+
+  openModal([
+    '<div class="modal-card" style="max-width:860px;">',
+    '  <div class="modal-header">',
+    '    <div><h2>Edit &amp; Presisikan Foto &mdash; ', esc(title), '</h2><small>Perbaiki rotasi, potong pinggiran (crop), serta atur ketajaman agar dokumen terbaca presisi.</small></div>',
+    '    <button type="button" class="btn btn-sm" id="pe-close">Tutup</button>',
+    '  </div>',
+    '  <div class="modal-body">',
+    '    <div class="photo-editor-grid">',
+    '      <div class="photo-editor-preview"><img id="pe-preview-img" src="', dataUrl, '" alt="Preview Edit Foto"></div>',
+    '      <div class="photo-editor-controls">',
+    '        <div class="field"><label>Rotasi Foto (Sekarang: <strong id="pe-rot-lbl">0&deg;</strong>)</label>',
+    '          <div class="btn-row">',
+    '            <button type="button" class="btn btn-sm" data-pe-rot="-90">Putar Kiri (-90&deg;)</button>',
+    '            <button type="button" class="btn btn-sm" data-pe-rot="90">Putar Kanan (+90&deg;)</button>',
+    '            <button type="button" class="btn btn-sm" data-pe-rot="180">Balik 180&deg;</button>',
+    '          </div>',
+    '        </div>',
+    '        <div class="field"><label>Potong Atas (<span id="pe-lbl-top">0</span>%)</label><input type="range" id="pe-crop-top" min="0" max="35" value="0"></div>',
+    '        <div class="field"><label>Potong Bawah (<span id="pe-lbl-bottom">0</span>%)</label><input type="range" id="pe-crop-bottom" min="0" max="35" value="0"></div>',
+    '        <div class="field"><label>Potong Kiri (<span id="pe-lbl-left">0</span>%)</label><input type="range" id="pe-crop-left" min="0" max="35" value="0"></div>',
+    '        <div class="field"><label>Potong Kanan (<span id="pe-lbl-right">0</span>%)</label><input type="range" id="pe-crop-right" min="0" max="35" value="0"></div>',
+    '        <div class="field"><label>Kecerahan (<span id="pe-lbl-bright">100</span>%)</label><input type="range" id="pe-bright" min="70" max="145" value="100"></div>',
+    '        <div class="field"><label>Kontras / Kejelasan (<span id="pe-lbl-contrast">105</span>%)</label><input type="range" id="pe-contrast" min="80" max="160" value="105"></div>',
+    '        <button type="button" class="btn btn-sm" id="pe-reset">Reset ke Foto Asli</button>',
+    '      </div>',
+    '    </div>',
+    '  </div>',
+    '  <div class="modal-footer">',
+    '    <button type="button" class="btn" id="pe-cancel">Batal</button>',
+    '    <button type="button" class="btn btn-emerald" id="pe-apply">Terapkan Foto Presisi</button>',
+    '  </div>',
+    '</div>'
+  ].join(''));
+
+  const refreshPreview = () => {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      try {
+        const res = await adjustPhotoPrecision(dataUrl, { ...opts, maxDim: 900 });
+        const img = document.getElementById('pe-preview-img');
+        if (img) img.src = res;
+      } catch {}
+    }, 90);
+  };
+
+  modalRoot.querySelectorAll('[data-pe-rot]').forEach((b) => {
+    b.addEventListener('click', () => {
+      opts.rotateDeg = (opts.rotateDeg + Number(b.dataset.peRot) + 360) % 360;
+      const lbl = document.getElementById('pe-rot-lbl');
+      if (lbl) lbl.textContent = opts.rotateDeg + '\u00b0';
+      refreshPreview();
+    });
+  });
+
+  const bindRange = (id, key, lblId) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+      opts[key] = Number(e.target.value) || 0;
+      const l = document.getElementById(lblId);
+      if (l) l.textContent = String(opts[key]);
+      refreshPreview();
+    });
+  };
+  bindRange('pe-crop-top', 'cropTop', 'pe-lbl-top');
+  bindRange('pe-crop-bottom', 'cropBottom', 'pe-lbl-bottom');
+  bindRange('pe-crop-left', 'cropLeft', 'pe-lbl-left');
+  bindRange('pe-crop-right', 'cropRight', 'pe-lbl-right');
+  bindRange('pe-bright', 'brightness', 'pe-lbl-bright');
+  bindRange('pe-contrast', 'contrast', 'pe-lbl-contrast');
+
+  document.getElementById('pe-reset').addEventListener('click', () => {
+    Object.assign(opts, { rotateDeg: 0, cropTop: 0, cropBottom: 0, cropLeft: 0, cropRight: 0, brightness: 100, contrast: 105 });
+    document.getElementById('pe-rot-lbl').textContent = '0\u00b0';
+    document.getElementById('pe-crop-top').value = 0;
+    document.getElementById('pe-crop-bottom').value = 0;
+    document.getElementById('pe-crop-left').value = 0;
+    document.getElementById('pe-crop-right').value = 0;
+    document.getElementById('pe-bright').value = 100;
+    document.getElementById('pe-contrast').value = 105;
+    document.getElementById('pe-lbl-top').textContent = '0';
+    document.getElementById('pe-lbl-bottom').textContent = '0';
+    document.getElementById('pe-lbl-left').textContent = '0';
+    document.getElementById('pe-lbl-right').textContent = '0';
+    document.getElementById('pe-lbl-bright').textContent = '100';
+    document.getElementById('pe-lbl-contrast').textContent = '105';
+    const img = document.getElementById('pe-preview-img');
+    if (img) img.src = dataUrl;
+  });
+
+  const handleCancel = () => {
+    if (onCancel) onCancel();
+    else closeModal();
+  };
+  document.getElementById('pe-close').addEventListener('click', handleCancel);
+  document.getElementById('pe-cancel').addEventListener('click', handleCancel);
+
+  document.getElementById('pe-apply').addEventListener('click', async () => {
+    const btn = document.getElementById('pe-apply');
+    try {
+      btn.disabled = true;
+      btn.textContent = 'Memproses...';
+      const finalImg = await adjustPhotoPrecision(dataUrl, { ...opts, maxDim: 1400 });
+      if (onApply) onApply(finalImg);
+    } catch (err) {
+      showToast('Gagal memproses foto: ' + err.message, true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Terapkan Foto Presisi';
+      }
+    }
+  });
+}
+
+// =========================================================================
 // STUDENT MODAL EDITOR (DANA + 4 FOTO LAPORAN + BERKAS 1 HALAMAN)
 // =========================================================================
 
@@ -984,6 +1280,16 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
         '  <div class="field"><label>Status Struk Bank (Untuk Pernyataan)</label><select class="input" id="u-struk"><option value="Ada"' + (workingUsage.statusStruk === 'Ada' ? ' selected' : '') + '>Ada</option><option value="Tidak Ada / Hilang"' + (workingUsage.statusStruk !== 'Ada' ? ' selected' : '') + '>Tidak Ada / Hilang</option></select></div>',
         '  <div class="field"><label>No. HP Wali Murid</label><input class="input" id="u-hp" value="', esc(workingUsage.noHpWali), '"></div>',
         '</div>',
+        '<div class="card" style="background:#f8fafc; margin-bottom:0.85rem; padding:0.75rem;">',
+        '  <div class="field-grid">',
+        '    <div class="field"><label style="display:flex; align-items:center; gap:0.45rem; cursor:pointer;"><input type="checkbox" id="u-verified-tim"', workingBerkas.verifiedTim ? ' checked' : '', '> <strong>Laporan &amp; Foto Sudah Diperiksa / Diperbaiki Tim PIP</strong></label></div>',
+        '    <div class="field"><label>Catatan Verifikasi / Perbaikan Tim PIP</label><input class="input" id="u-catatan-tim" placeholder="mis. Foto nota dirapikan Tim PIP / TTD wali siap" value="', esc(workingBerkas.catatanTim || ''), '"></div>',
+        '  </div>',
+        '  <div class="btn-row" style="margin-top:0.5rem;">',
+        '    <span style="font-size:0.82rem; color:var(--slate);">TTD Wali Murid: <strong>', workingBerkas.ttdWali ? 'Sudah Ada' : 'Belum Dibubuhkan', '</strong></span>',
+        '    <button type="button" class="btn btn-sm btn-primary" id="ed-jump-ttd-wali">', workingBerkas.ttdWali ? 'Ubah TTD Wali Murid' : 'Buat TTD Wali Murid', '</button>',
+        '  </div>',
+        '</div>',
         '<div class="card-title">Rincian Pembelian Kebutuhan Sekolah <button type="button" class="btn btn-sm btn-emerald" id="btn-add-item">+ Tambah Baris Belanja</button></div>',
         '<div class="table-wrap">',
         '  <table class="data-table">',
@@ -1007,7 +1313,7 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
         { key: 'fotoBarang', title: '4. Foto Barang yang Dibeli' }
       ];
       bodyHtml = [
-        '<div class="alert alert-info">Unggah foto dari galeri atau langsung jepret dengan kamera HP. Foto otomatis dikompresi ringan dan menempel rapi pada Form Laporan.</div>',
+        '<div class="photo-rule-box"><strong>Panduan Tim PIP (Kualitas &amp; Perbaikan Foto):</strong> Pastikan 4 foto laporan fokus, terbaca jelas, dan tegak lurus / tidak miring. Jika foto kiriman siswa buram, terpotong, atau miring, klik <strong>Edit / Presisikan</strong> untuk merapikan atau unggah ulang.</div>',
         '<div class="upload-grid">',
         slots
           .map((sl) => {
@@ -1018,7 +1324,7 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
               '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="preview">' : '<span>Belum ada foto</span>') + '</div>' +
               '  <div class="btn-row">' +
               '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Pilih / Kamera<input type="file" accept="image/*" capture="environment" class="hidden" data-upload-slot="' + sl.key + '"></label>' +
-              (img ? '<button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
+              (img ? '<button type="button" class="btn btn-sm btn-blue" data-precision-slot="' + sl.key + '">Edit / Presisikan</button><button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
               '  </div>' +
               '</div>'
             );
@@ -1036,7 +1342,7 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
       bodyHtml = [
         '<div class="alert alert-info">',
         '  <strong>Mode Berkas Melekat di Bawah Form:</strong> ',
-        '  Pilih apakah KTP Bapak &amp; Ibu (atas-bawah), KK, dan Akta Lahir disatukan menjadi <strong>1 Halaman</strong> atau dipisah per halaman.',
+        '  Pilih apakah KTP Bapak &amp; Ibu (atas-bawah), KK, dan Akta Lahir disatukan menjadi <strong>1 Halaman</strong> atau dipisah per halaman. Gunakan <strong>Edit / Presisikan</strong> jika foto kiriman siswa miring atau kurang jelas.',
         '</div>',
         '<div class="field" style="max-width:420px; margin-bottom:0.85rem;">',
         '  <label>Tata Letak Berkas Pendukung Saat Cetak</label>',
@@ -1055,12 +1361,25 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
               '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="berkas">' : '<span>Belum diunggah</span>') + '</div>' +
               '  <div class="btn-row">' +
               '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Pilih / Scan<input type="file" accept="image/*" class="hidden" data-upload-slot="' + sl.key + '"></label>' +
-              (img ? '<button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
+              (img ? '<button type="button" class="btn btn-sm btn-blue" data-precision-slot="' + sl.key + '">Edit / Presisikan</button><button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
               '  </div>' +
               '</div>'
             );
           })
           .join(''),
+        '</div>',
+        '<div class="card" style="margin-top:0.9rem; background:#f8fafc;">',
+        '  <div class="card-title">Tanda Tangan Wali Murid (Melekat Presisi di Lampiran Pembukuan &amp; Surat Pernyataan)</div>',
+        '  <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.85rem;">',
+        '    <div class="brand-asset-preview" style="width:200px; height:86px;">',
+        workingBerkas.ttdWali ? '<img src="' + workingBerkas.ttdWali + '" alt="TTD Wali Murid">' : '<span style="font-size:0.78rem; color:var(--muted);">Belum ada TTD Wali</span>',
+        '    </div>',
+        '    <div class="btn-row">',
+        '      <button type="button" class="btn btn-sm btn-emerald" id="ed-draw-ttd-wali">Tanda Tangan di Layar</button>',
+        '      <label class="btn btn-sm btn-primary" style="cursor:pointer;">Unggah Foto TTD<input type="file" accept="image/*" class="hidden" id="ed-upload-ttd-wali"></label>',
+        workingBerkas.ttdWali ? '<button type="button" class="btn btn-sm btn-danger" id="ed-clear-ttd-wali">Hapus TTD</button>' : '',
+        '    </div>',
+        '  </div>',
         '</div>'
       ].join('');
     }
@@ -1126,6 +1445,33 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
       document.getElementById('u-hp').addEventListener('input', (e) => {
         workingUsage.noHpWali = e.target.value;
       });
+      const verEl = document.getElementById('u-verified-tim');
+      if (verEl) {
+        verEl.addEventListener('change', (e) => {
+          workingBerkas.verifiedTim = e.target.checked;
+        });
+      }
+      const catEl = document.getElementById('u-catatan-tim');
+      if (catEl) {
+        catEl.addEventListener('input', (e) => {
+          workingBerkas.catatanTim = e.target.value;
+        });
+      }
+      const jumpTtdBtn = document.getElementById('ed-jump-ttd-wali');
+      if (jumpTtdBtn) {
+        jumpTtdBtn.addEventListener('click', () => {
+          openWaliSignaturePadModal({
+            title: 'Tanda Tangan Wali — ' + (workingUsage.namaWaliPenandatangan || student.namaPd),
+            initialDataUrl: workingBerkas.ttdWali || '',
+            onSave: (pngUrl) => {
+              workingBerkas.ttdWali = pngUrl;
+              renderModalContent();
+              showToast('Tanda tangan wali murid disimpan di draft.');
+            },
+            onCancel: () => renderModalContent()
+          });
+        });
+      }
       document.getElementById('btn-add-item').addEventListener('click', () => {
         workingUsage.items.push({ id: `it-${Date.now()}`, tanggal: '', uraian: '', jumlah: 0, adaNota: true });
         renderModalContent();
@@ -1176,12 +1522,65 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
           renderModalContent();
         });
       });
+      modalRoot.querySelectorAll('[data-precision-slot]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const slot = b.dataset.precisionSlot;
+          if (!workingBerkas[slot]) return;
+          openPhotoPrecisionModal({
+            title: student.namaPd + ' — ' + slot,
+            dataUrl: workingBerkas[slot],
+            onApply: (adjusted) => {
+              workingBerkas[slot] = adjusted;
+              renderModalContent();
+              showToast('Foto berhasil dipresisikan!');
+            },
+            onCancel: () => renderModalContent()
+          });
+        });
+      });
       modalRoot.querySelectorAll('[data-clear-slot]').forEach((b) => {
         b.addEventListener('click', () => {
           workingBerkas[b.dataset.clearSlot] = '';
           renderModalContent();
         });
       });
+
+      const edDrawTtd = document.getElementById('ed-draw-ttd-wali');
+      if (edDrawTtd) {
+        edDrawTtd.addEventListener('click', () => {
+          openWaliSignaturePadModal({
+            title: 'Tanda Tangan Wali — ' + (workingUsage.namaWaliPenandatangan || student.namaPd),
+            initialDataUrl: workingBerkas.ttdWali || '',
+            onSave: (pngUrl) => {
+              workingBerkas.ttdWali = pngUrl;
+              renderModalContent();
+              showToast('Tanda tangan wali murid siap ditempel di pembukuan.');
+            },
+            onCancel: () => renderModalContent()
+          });
+        });
+      }
+      const edUpTtd = document.getElementById('ed-upload-ttd-wali');
+      if (edUpTtd) {
+        edUpTtd.addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            workingBerkas.ttdWali = await compressBrandAssetFile(file, 480);
+            renderModalContent();
+            showToast('Foto TTD wali berhasil diunggah.');
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      }
+      const edClrTtd = document.getElementById('ed-clear-ttd-wali');
+      if (edClrTtd) {
+        edClrTtd.addEventListener('click', () => {
+          workingBerkas.ttdWali = '';
+          renderModalContent();
+        });
+      }
     }
 
     const doSave = async () => {
@@ -1375,6 +1774,9 @@ function renderCetakView() {
     '        <option value="terpisah"' + (cfg.modeBerkas === 'terpisah' ? ' selected' : '') + '>Terpisah Per Halaman</option>',
     '      </select></div>',
     '      <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; font-weight:600;"><input type="checkbox" id="pc-stamp"', cfg.includeStamp ? ' checked' : '', '> Tempel Stempel &amp; TTD Digital Kepala Sekolah</label>',
+    cfg.jenis === 'sk_tim'
+      ? '      <button type="button" class="btn btn-sm btn-emerald" id="pc-edit-sk-tim">Edit Isi &amp; Susunan SK Tim PIP</button>'
+      : '',
     cfg.jenis === 'paket_lengkap'
       ? '<label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; font-weight:600;"><input type="checkbox" id="pc-inc-sk"' + (cfg.includeSk ? ' checked' : '') + '> Sertakan Surat Keterangan di Halaman 1</label>'
       : '',
@@ -1457,6 +1859,8 @@ function renderCetakView() {
   });
   document.getElementById('pc-mode-berkas').addEventListener('change', (e) => { cfg.modeBerkas = e.target.value; updateStage(); });
   document.getElementById('pc-stamp').addEventListener('change', (e) => { cfg.includeStamp = e.target.checked; updateStage(); });
+  const editSkBtn = document.getElementById('pc-edit-sk-tim');
+  if (editSkBtn) editSkBtn.addEventListener('click', () => openSkTimEditorModal());
   const incSkEl = document.getElementById('pc-inc-sk');
   if (incSkEl) incSkEl.addEventListener('change', (e) => { cfg.includeSk = e.target.checked; updateStage(); });
 
@@ -1976,11 +2380,258 @@ function openWaliFormModal(existing = null) {
 // TAB: DOKUMEN TIM, COVER, LABEL & MONEV
 // =========================================================================
 
+// =========================================================================
+// EDITOR SK TIM PIP EDITABEL + TAB DOKUMEN TIM
+// =========================================================================
+
+function openSkTimEditorModal() {
+  const profil = getCache().profil || {};
+  const skCfg = JSON.parse(JSON.stringify({ ...DEFAULT_SK_TIM_CONFIG, ...(profil.skTimConfig || {}) }));
+  const workingMeta = {
+    noSuratTimPip: profil.noSuratTimPip || DEFAULT_PROFIL_SEKOLAH.noSuratTimPip,
+    tglSuratTimPip: profil.tglSuratTimPip || DEFAULT_PROFIL_SEKOLAH.tglSuratTimPip,
+    kepalaDefinitif: profil.kepalaDefinitif || DEFAULT_PROFIL_SEKOLAH.kepalaDefinitif,
+    nipDefinitif: profil.nipDefinitif || DEFAULT_PROFIL_SEKOLAH.nipDefinitif,
+    tentang: skCfg.tentang || DEFAULT_SK_TIM_CONFIG.tentang,
+    menimbang: skCfg.menimbang || DEFAULT_SK_TIM_CONFIG.menimbang,
+    mengingat: skCfg.mengingat || DEFAULT_SK_TIM_CONFIG.mengingat,
+    memperhatikan: skCfg.memperhatikan || DEFAULT_SK_TIM_CONFIG.memperhatikan,
+    diktumPertama: skCfg.diktumPertama || DEFAULT_SK_TIM_CONFIG.diktumPertama,
+    diktumKedua: skCfg.diktumKedua || DEFAULT_SK_TIM_CONFIG.diktumKedua,
+    diktumKetiga: skCfg.diktumKetiga || DEFAULT_SK_TIM_CONFIG.diktumKetiga,
+    diktumKeempat: skCfg.diktumKeempat || DEFAULT_SK_TIM_CONFIG.diktumKeempat,
+    diktumKelima: skCfg.diktumKelima || DEFAULT_SK_TIM_CONFIG.diktumKelima
+  };
+  let timRows = JSON.parse(JSON.stringify(
+    Array.isArray(profil.timPengelola) && profil.timPengelola.length
+      ? profil.timPengelola
+      : DEFAULT_PROFIL_SEKOLAH.timPengelola
+  ));
+  let tugasRows = JSON.parse(JSON.stringify(
+    Array.isArray(skCfg.tugasTim) && skCfg.tugasTim.length
+      ? skCfg.tugasTim
+      : DEFAULT_SK_TIM_CONFIG.tugasTim
+  ));
+
+  const renderSkModal = () => {
+    const timTableRows = timRows
+      .map(
+        (t, idx) =>
+          '<tr>' +
+          '<td class="ta-center">' + (idx + 1) + '</td>' +
+          '<td><input class="input" data-sk-tim-idx="' + idx + '" data-sk-tim-field="nama" value="' + esc(t.nama || '') + '"></td>' +
+          '<td><input class="input" data-sk-tim-idx="' + idx + '" data-sk-tim-field="jabatanDinas" value="' + esc(t.jabatanDinas || '') + '"></td>' +
+          '<td><input class="input" data-sk-tim-idx="' + idx + '" data-sk-tim-field="jabatanTim" value="' + esc(t.jabatanTim || '') + '"></td>' +
+          '<td><button type="button" class="btn btn-sm btn-danger" data-sk-del-tim="' + idx + '">Hapus</button></td>' +
+          '</tr>'
+      )
+      .join('');
+
+    const tugasListRows = tugasRows
+      .map(
+        (txt, idx) =>
+          '<div style="display:flex; gap:0.45rem; align-items:flex-start; margin-bottom:0.45rem;">' +
+          '  <span class="badge badge-blue" style="margin-top:6px;">' + (idx + 1) + '</span>' +
+          '  <input class="input" style="flex:1;" data-sk-tugas-idx="' + idx + '" value="' + esc(txt) + '">' +
+          '  <button type="button" class="btn btn-sm btn-danger" data-sk-del-tugas="' + idx + '">Hapus</button>' +
+          '</div>'
+      )
+      .join('');
+
+    openModal([
+      '<div class="modal-card" style="max-width:960px;">',
+      '  <div class="modal-header">',
+      '    <div><h2>Edit Dokumen SK Tim Pengelola PIP</h2><small>Ubah nomor SK, konsiderans, diktum keputusan, susunan tim (Lampiran 1), dan uraian tugas.</small></div>',
+      '    <button type="button" class="btn btn-sm" id="sk-close">Tutup</button>',
+      '  </div>',
+      '  <div class="modal-body">',
+      '    <div class="field-grid" style="margin-bottom:0.85rem;">',
+      '      <div class="field"><label>Nomor SK Tim PIP</label><input class="input" id="sk-no" value="', esc(workingMeta.noSuratTimPip), '"></div>',
+      '      <div class="field"><label>Tanggal Penetapan SK</label><input class="input" id="sk-tgl" value="', esc(workingMeta.tglSuratTimPip), '"></div>',
+      '      <div class="field"><label>Kepala Sekolah Definitif (TTD SK)</label><input class="input" id="sk-ks" value="', esc(workingMeta.kepalaDefinitif), '"></div>',
+      '      <div class="field"><label>NIP Kepala Sekolah Definitif</label><input class="input" id="sk-nip" value="', esc(workingMeta.nipDefinitif), '"></div>',
+      '      <div class="field" style="grid-column:1/-1;"><label>Judul / Tentang SK</label><input class="input" id="sk-tentang" value="', esc(workingMeta.tentang), '"></div>',
+      '      <div class="field" style="grid-column:1/-1;"><label>Menimbang</label><textarea class="input" id="sk-menimbang" rows="2">', esc(workingMeta.menimbang), '</textarea></div>',
+      '      <div class="field" style="grid-column:1/-1;"><label>Mengingat (Dasar Hukum)</label><textarea class="input" id="sk-mengingat" rows="2">', esc(workingMeta.mengingat), '</textarea></div>',
+      '      <div class="field" style="grid-column:1/-1;"><label>Memperhatikan</label><input class="input" id="sk-memperhatikan" value="', esc(workingMeta.memperhatikan), '"></div>',
+      '    </div>',
+      '    <div class="card" style="background:#f8fafc; margin-bottom:0.85rem;">',
+      '      <div class="card-title" style="font-size:0.9rem;">Diktum Memutuskan (Gunakan {TAHUN} untuk Tahun Pelajaran otomatis)</div>',
+      '      <div class="field-grid">',
+      '        <div class="field" style="grid-column:1/-1;"><label>Pertama</label><input class="input" id="sk-d1" value="', esc(workingMeta.diktumPertama), '"></div>',
+      '        <div class="field"><label>Kedua</label><input class="input" id="sk-d2" value="', esc(workingMeta.diktumKedua), '"></div>',
+      '        <div class="field"><label>Ketiga</label><input class="input" id="sk-d3" value="', esc(workingMeta.diktumKetiga), '"></div>',
+      '        <div class="field"><label>Keempat</label><input class="input" id="sk-d4" value="', esc(workingMeta.diktumKeempat), '"></div>',
+      '        <div class="field"><label>Kelima</label><input class="input" id="sk-d5" value="', esc(workingMeta.diktumKelima), '"></div>',
+      '      </div>',
+      '    </div>',
+      '    <div class="card" style="margin-bottom:0.85rem;">',
+      '      <div class="card-title" style="font-size:0.9rem;">Lampiran 1 &mdash; Susunan Tim Pengelola PIP <button type="button" class="btn btn-sm btn-emerald" id="sk-add-tim">+ Tambah Anggota</button></div>',
+      '      <div class="table-wrap">',
+      '        <table class="data-table">',
+      '          <thead><tr><th>No</th><th>Nama &amp; Gelar</th><th>Jabatan dalam Dinas</th><th>Jabatan dalam Tim</th><th>Aksi</th></tr></thead>',
+      '          <tbody>', timTableRows || '<tr><td colspan="5" class="ta-center">Belum ada anggota tim.</td></tr>', '</tbody>',
+      '        </table>',
+      '      </div>',
+      '    </div>',
+      '    <div class="card" style="margin-bottom:0;">',
+      '      <div class="card-title" style="font-size:0.9rem;">Uraian Tugas Tim Pengelola PIP <button type="button" class="btn btn-sm btn-blue" id="sk-add-tugas">+ Tambah Tugas</button></div>',
+      tugasListRows,
+      '    </div>',
+      '  </div>',
+      '  <div class="modal-footer">',
+      '    <button type="button" class="btn btn-danger" id="sk-reset-default">Reset ke Bawaan XLSB</button>',
+      '    <div class="btn-row">',
+      '      <button type="button" class="btn" id="sk-cancel">Batal</button>',
+      '      <button type="button" class="btn btn-blue" id="sk-save-preview">Simpan &amp; Pratinjau Cetak</button>',
+      '      <button type="button" class="btn btn-emerald" id="sk-save">Simpan Perubahan SK</button>',
+      '    </div>',
+      '  </div>',
+      '</div>'
+    ].join(''));
+
+    const syncInputsToWorking = () => {
+      const val = (id) => (document.getElementById(id) ? document.getElementById(id).value : '');
+      workingMeta.noSuratTimPip = val('sk-no');
+      workingMeta.tglSuratTimPip = val('sk-tgl');
+      workingMeta.kepalaDefinitif = val('sk-ks');
+      workingMeta.nipDefinitif = val('sk-nip');
+      workingMeta.tentang = val('sk-tentang');
+      workingMeta.menimbang = val('sk-menimbang');
+      workingMeta.mengingat = val('sk-mengingat');
+      workingMeta.memperhatikan = val('sk-memperhatikan');
+      workingMeta.diktumPertama = val('sk-d1');
+      workingMeta.diktumKedua = val('sk-d2');
+      workingMeta.diktumKetiga = val('sk-d3');
+      workingMeta.diktumKeempat = val('sk-d4');
+      workingMeta.diktumKelima = val('sk-d5');
+    };
+
+    document.getElementById('sk-close').addEventListener('click', closeModal);
+    document.getElementById('sk-cancel').addEventListener('click', closeModal);
+
+    modalRoot.querySelectorAll('[data-sk-tim-idx]').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        timRows[Number(inp.dataset.skTimIdx)][inp.dataset.skTimField] = e.target.value;
+      });
+    });
+    modalRoot.querySelectorAll('[data-sk-del-tim]').forEach((b) => {
+      b.addEventListener('click', () => {
+        syncInputsToWorking();
+        timRows.splice(Number(b.dataset.skDelTim), 1);
+        renderSkModal();
+      });
+    });
+    document.getElementById('sk-add-tim').addEventListener('click', () => {
+      syncInputsToWorking();
+      timRows.push({ no: timRows.length + 1, nama: '', jabatanDinas: 'Guru', jabatanTim: 'Anggota' });
+      renderSkModal();
+    });
+
+    modalRoot.querySelectorAll('[data-sk-tugas-idx]').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        tugasRows[Number(inp.dataset.skTugasIdx)] = e.target.value;
+      });
+    });
+    modalRoot.querySelectorAll('[data-sk-del-tugas]').forEach((b) => {
+      b.addEventListener('click', () => {
+        syncInputsToWorking();
+        tugasRows.splice(Number(b.dataset.skDelTugas), 1);
+        renderSkModal();
+      });
+    });
+    document.getElementById('sk-add-tugas').addEventListener('click', () => {
+      syncInputsToWorking();
+      tugasRows.push('');
+      renderSkModal();
+    });
+
+    document.getElementById('sk-reset-default').addEventListener('click', () => {
+      if (!confirm('Kembalikan seluruh isi SK Tim PIP ke naskah bawaan XLSB awal?')) return;
+      Object.assign(workingMeta, {
+        noSuratTimPip: DEFAULT_PROFIL_SEKOLAH.noSuratTimPip,
+        tglSuratTimPip: DEFAULT_PROFIL_SEKOLAH.tglSuratTimPip,
+        kepalaDefinitif: DEFAULT_PROFIL_SEKOLAH.kepalaDefinitif,
+        nipDefinitif: DEFAULT_PROFIL_SEKOLAH.nipDefinitif,
+        tentang: DEFAULT_SK_TIM_CONFIG.tentang,
+        menimbang: DEFAULT_SK_TIM_CONFIG.menimbang,
+        mengingat: DEFAULT_SK_TIM_CONFIG.mengingat,
+        memperhatikan: DEFAULT_SK_TIM_CONFIG.memperhatikan,
+        diktumPertama: DEFAULT_SK_TIM_CONFIG.diktumPertama,
+        diktumKedua: DEFAULT_SK_TIM_CONFIG.diktumKedua,
+        diktumKetiga: DEFAULT_SK_TIM_CONFIG.diktumKetiga,
+        diktumKeempat: DEFAULT_SK_TIM_CONFIG.diktumKeempat,
+        diktumKelima: DEFAULT_SK_TIM_CONFIG.diktumKelima
+      });
+      timRows = JSON.parse(JSON.stringify(DEFAULT_PROFIL_SEKOLAH.timPengelola));
+      tugasRows = JSON.parse(JSON.stringify(DEFAULT_SK_TIM_CONFIG.tugasTim));
+      renderSkModal();
+      showToast('Naskah SK Tim dikembalikan ke bawaan awal (klik Simpan untuk menerapkan).');
+    });
+
+    const persistSkChanges = async () => {
+      syncInputsToWorking();
+      const cleanedTim = timRows
+        .map((t, i) => ({
+          no: i + 1,
+          nama: String(t.nama || '').trim(),
+          jabatanDinas: String(t.jabatanDinas || '').trim(),
+          jabatanTim: String(t.jabatanTim || '').trim()
+        }))
+        .filter((t) => t.nama);
+      const cleanedTugas = tugasRows.map((x) => String(x || '').trim()).filter(Boolean);
+
+      await saveProfil({
+        noSuratTimPip: workingMeta.noSuratTimPip.trim(),
+        tglSuratTimPip: workingMeta.tglSuratTimPip.trim(),
+        kepalaDefinitif: workingMeta.kepalaDefinitif.trim(),
+        nipDefinitif: workingMeta.nipDefinitif.trim(),
+        timPengelola: cleanedTim,
+        skTimConfig: {
+          tentang: workingMeta.tentang.trim(),
+          menimbang: workingMeta.menimbang.trim(),
+          mengingat: workingMeta.mengingat.trim(),
+          memperhatikan: workingMeta.memperhatikan.trim(),
+          diktumPertama: workingMeta.diktumPertama.trim(),
+          diktumKedua: workingMeta.diktumKedua.trim(),
+          diktumKetiga: workingMeta.diktumKetiga.trim(),
+          diktumKeempat: workingMeta.diktumKeempat.trim(),
+          diktumKelima: workingMeta.diktumKelima.trim(),
+          tugasTim: cleanedTugas.length ? cleanedTugas : DEFAULT_SK_TIM_CONFIG.tugasTim
+        }
+      });
+
+      const profNow = getCache().profil || {};
+      if (String(profNow.gasWebhookUrl || '').trim()) {
+        try {
+          await pushPublicProfilToGasCloud(profNow.gasWebhookUrl, profNow.gasToken, profNow);
+        } catch {}
+      }
+    };
+
+    document.getElementById('sk-save').addEventListener('click', async () => {
+      await persistSkChanges();
+      closeModal();
+      showToast('Dokumen SK Tim Pengelola PIP berhasil diperbarui!');
+      renderCurrentView();
+    });
+
+    document.getElementById('sk-save-preview').addEventListener('click', async () => {
+      await persistSkChanges();
+      closeModal();
+      showToast('SK Tim PIP diperbarui! Membuka Pusat Cetak...');
+      openInPrintCenter('sk_tim');
+    });
+  };
+
+  renderSkModal();
+}
+
 function renderDokumenTimView() {
   mainEl.innerHTML = [
     '<div class="page-head"><div><h1>Dokumen Pelengkap XLSB (SK Tim, Cover, Label &amp; Monev)</h1><p>Seluruh arsip administrasi tambahan yang ada di file Excel kini tersedia rapi dan siap cetak.</p></div></div>',
     '<div class="grid-2">',
-    '  <div class="card"><div class="card-title">SK Tim Pengelola GNOTA Mandiri &amp; PIP</div><p>Keputusan Kepala Sekolah lengkap dengan Lampiran 1 Susunan Tim dan Lampiran 2 Uraian Tugas Tim.</p><button class="btn btn-primary" data-open-doc="sk_tim">Buka &amp; Cetak SK Tim</button></div>',
+    '  <div class="card"><div class="card-title">SK Tim Pengelola GNOTA Mandiri &amp; PIP <span class="badge badge-ok">Editabel</span></div><p>Keputusan Kepala Sekolah lengkap dengan Lampiran 1 Susunan Tim dan Uraian Tugas Tim. Kini isi SK &amp; anggota bisa diedit langsung.</p><div class="btn-row"><button class="btn btn-primary" data-open-doc="sk_tim">Buka &amp; Cetak SK Tim</button><button class="btn btn-emerald" id="btn-edit-sk-tim">Edit Isi SK Tim PIP</button></div></div>',
     '  <div class="card"><div class="card-title">Cover Laporan &amp; Label Map Dokumen</div><p>Sampul depan bundel dokumen PIP beserta 5 label ordner siap tempel.</p><button class="btn btn-primary" data-open-doc="cover_label">Buka &amp; Cetak Cover + Label</button></div>',
     '  <div class="card"><div class="card-title">Instrumen Monitoring &amp; Evaluasi (Monev)</div><p>Formulir evaluasi tingkat satuan pendidikan beserta ringkasan larangan Temuan Tim PIP Pusat.</p><button class="btn btn-primary" data-open-doc="instrumen_monev">Buka &amp; Cetak Instrumen Monev</button></div>',
     '  <div class="card"><div class="card-title">Daftar Penerima PIP Kolektif 55 Anak</div><p>Rekap seluruh penerima PIP dengan catatan batas aktivasi &amp; kelengkapan berkas rangkap 2.</p><button class="btn btn-primary" data-open-doc="daftar_penerima_kolektif">Buka &amp; Cetak Daftar Kolektif</button></div>',
@@ -1990,6 +2641,8 @@ function renderDokumenTimView() {
   mainEl.querySelectorAll('[data-open-doc]').forEach((b) => {
     b.addEventListener('click', () => openInPrintCenter(b.dataset.openDoc));
   });
+  const editSkBtn = document.getElementById('btn-edit-sk-tim');
+  if (editSkBtn) editSkBtn.addEventListener('click', () => openSkTimEditorModal());
 }
 
 // =========================================================================
@@ -2293,6 +2946,7 @@ function renderPortalSiswaView() {
                 '<div class="upload-card">' +
                 '  <div class="upload-card-title">' + esc(sl.title) + '</div>' +
                 '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="preview">' : '<span>Belum ada foto</span>') + '</div>' +
+                '  <div class="photo-precision-hint">Wajib: fokus jelas, utuh &amp; tidak miring.</div>' +
                 '  <div class="btn-row">' +
                 '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Kamera / Galeri<input type="file" accept="image/*" capture="environment" class="hidden" data-p-upload="' + sl.key + '"></label>' +
                 (img ? '<button type="button" class="btn btn-sm" data-p-rotate="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-p-clear="' + sl.key + '">Hapus</button>' : '') +
@@ -2320,8 +2974,11 @@ function renderPortalSiswaView() {
       stepBodyHtml = [
         studentCard,
         '<div class="card">',
-        '  <div class="card-title">Langkah 3 &mdash; Foto Laporan (', fotoCount, '/4) &amp; Berkas Pendukung (', docCount, '/4)</div>',
-        '  <div class="alert alert-info" style="margin-bottom:0.85rem;">Foto langsung dari kamera HP akan dikompresi ringan agar cepat terkirim ke sekolah dan menempel rapi pada formulir laporan.</div>',
+        '  <div class="card-title">Langkah 3 &mdash; Foto Laporan (', fotoCount, '/4), Berkas Pendukung (', docCount, '/4) &amp; TTD Wali</div>',
+        '  <div class="photo-rule-box">',
+        '    <strong>SYARAT WAJIB FOTO LAPORAN &amp; BERKAS PIP:</strong><br>',
+        '    Seluruh foto yang diunggah siswa/orang tua <strong>WAJIB FOKUS (tidak blur/buram), PRESISI (seluruh dokumen terlihat utuh dan tidak terpotong), serta TIDAK MIRING (posisi kamera tegak lurus sejajar dokumen)</strong> dengan pencahayaan terang agar langsung sah tercetak pada dokumen laporan.',
+        '  </div>',
         '  <h3 style="margin:0.5rem 0; font-size:0.95rem; color:var(--navy);">A. 4 Foto Wajib Bukti Penggunaan Dana PIP</h3>',
         renderPortalSlotGrid(reportPhotoSlots),
         '  <h3 style="margin:1.1rem 0 0.5rem; font-size:0.95rem; color:var(--navy);">B. Berkas Pendukung (Melekat di Bawah Form)</h3>',
@@ -2333,6 +2990,19 @@ function renderPortalSiswaView() {
         '    </select>',
         '  </div>',
         renderPortalSlotGrid(docPhotoSlots),
+        '  <h3 style="margin:1.1rem 0 0.5rem; font-size:0.95rem; color:var(--navy);">C. Tanda Tangan Orang Tua / Wali Murid (Melekat pada Lampiran Pembukuan)</h3>',
+        '  <div class="card" style="background:#f8fafc; margin-bottom:0;">',
+        '    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.85rem;">',
+        '      <div class="brand-asset-preview" style="width:210px; height:86px;">',
+        b.ttdWali ? '<img src="' + b.ttdWali + '" alt="Tanda Tangan Wali Murid">' : '<span style="font-size:0.78rem; color:var(--muted);">Belum ada TTD Wali Murid</span>',
+        '      </div>',
+        '      <div class="btn-row">',
+        '        <button type="button" class="btn btn-sm btn-emerald" id="p-draw-ttd-wali">Tanda Tangan di Layar HP</button>',
+        '        <label class="btn btn-sm btn-primary" style="cursor:pointer;">Unggah Foto TTD Kertas Putih<input type="file" accept="image/*" class="hidden" id="p-upload-ttd-wali"></label>',
+        b.ttdWali ? '<button type="button" class="btn btn-sm btn-danger" id="p-clear-ttd-wali">Hapus TTD</button>' : '',
+        '      </div>',
+        '    </div>',
+        '  </div>',
         '  <div class="btn-row" style="margin-top:1rem; justify-content:space-between;">',
         '    <button type="button" class="btn" id="portal-back-step-2">&larr; Kembali ke Rincian Dana</button>',
         '    <button type="button" class="btn btn-emerald" id="portal-to-step-4">Simpan &amp; Lanjut ke Pengiriman &rarr;</button>',
@@ -2341,6 +3011,7 @@ function renderPortalSiswaView() {
       ].join('');
     } else {
       const hasGasCloud = Boolean(String(profil.gasWebhookUrl || '').trim());
+      const teamContacts = getTeamWaContacts(profil);
       const cloudStatusHtml = ps.lastCloudResult
         ? '<div class="alert alert-ok" style="margin-top:0.65rem;"><strong>Terkirim Online ke Server Sekolah!</strong> ' + esc(ps.lastCloudResult.message || 'Data tersimpan di Google Drive &amp; Sheets sekolah.') + '</div>'
         : '';
@@ -2353,6 +3024,7 @@ function renderPortalSiswaView() {
         '  <div class="stats-grid" style="margin:0.75rem 0;">',
         '    <div class="stat-card"><div class="stat-label">Foto Laporan Terisi</div><div class="stat-val">', fotoCount, ' / 4</div></div>',
         '    <div class="stat-card"><div class="stat-label">Berkas (KTP/KK/Akta)</div><div class="stat-val">', docCount, ' / 4</div></div>',
+        '    <div class="stat-card"><div class="stat-label">Tanda Tangan Wali</div><div class="stat-val">', b.ttdWali ? 'Siap Cetak' : 'Belum Diisi', '</div></div>',
         '    <div class="stat-card"><div class="stat-label">Total Belanja Tercatat</div><div class="stat-val">', formatRupiah(val.totals.totalPengeluaran), '</div></div>',
         '  </div>',
         '  <div class="grid-2" style="margin-top:0.75rem;">',
@@ -2360,9 +3032,9 @@ function renderPortalSiswaView() {
         '      <div class="card-title">Opsi A &mdash; Kirim Paket via WhatsApp Petugas</div>',
         '      <p style="font-size:0.84rem; color:var(--slate); margin-top:0;">Menghasilkan paket data + seluruh foto (<code>.json</code>) untuk dikirim langsung ke WhatsApp petugas PIP sekolah. Di HP Android/iOS, file otomatis dibagikan atau terunduh lalu WhatsApp terbuka.</p>',
         '      <div class="btn-row">',
-        '        <button type="button" class="btn btn-emerald" data-wa-officer="Pak Ilyas" data-wa-phone="', esc(profil.waPetugasIlyas || ''), '">Kirim ke Pak Ilyas</button>',
-        '        <button type="button" class="btn btn-emerald" data-wa-officer="Bu Auliya" data-wa-phone="', esc(profil.waPetugasAuliya || ''), '">Kirim ke Bu Auliya</button>',
-        '        <button type="button" class="btn btn-emerald" data-wa-officer="Bu Rika" data-wa-phone="', esc(profil.waPetugasRika || ''), '">Kirim ke Bu Rika</button>',
+        teamContacts
+          .map((c) => '<button type="button" class="btn btn-emerald" data-wa-officer="' + esc(c.nama) + '" data-wa-phone="' + esc(c.wa || '') + '">Kirim ke ' + esc(c.nama) + '</button>')
+          .join(''),
         '      </div>',
         '    </div>',
         '    <div class="card" style="margin:0; background:#f8fafc;">',
@@ -2633,6 +3305,46 @@ function renderPortalSiswaView() {
         renderPortalSiswaView();
       });
     });
+    const pDrawTtd = document.getElementById('p-draw-ttd-wali');
+    if (pDrawTtd) {
+      pDrawTtd.addEventListener('click', () => {
+        openWaliSignaturePadModal({
+          title: 'Tanda Tangan Orang Tua / Wali Murid',
+          initialDataUrl: b.ttdWali || '',
+          onSave: async (pngUrl) => {
+            b.ttdWali = pngUrl;
+            await syncPortalDraftToDbQuietly(student, ps.draftUsage, b);
+            closeModal();
+            showToast('Tanda tangan wali murid berhasil disimpan!');
+            renderPortalSiswaView();
+          },
+          onCancel: () => closeModal()
+        });
+      });
+    }
+    const pUpTtd = document.getElementById('p-upload-ttd-wali');
+    if (pUpTtd) {
+      pUpTtd.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          b.ttdWali = await compressBrandAssetFile(file, 480);
+          await syncPortalDraftToDbQuietly(student, ps.draftUsage, b);
+          showToast('Foto tanda tangan wali tersimpan.');
+          renderPortalSiswaView();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
+    const pClrTtd = document.getElementById('p-clear-ttd-wali');
+    if (pClrTtd) {
+      pClrTtd.addEventListener('click', async () => {
+        b.ttdWali = '';
+        await syncPortalDraftToDbQuietly(student, ps.draftUsage, b);
+        renderPortalSiswaView();
+      });
+    }
     document.getElementById('portal-back-step-2').addEventListener('click', async () => {
       await syncPortalDraftToDbQuietly(student, ps.draftUsage, ps.draftBerkas);
       ps.subStep = 2;
@@ -2738,7 +3450,7 @@ function renderPetunjukView() {
           '  <div class="guide-step-list">',
           '    <div class="guide-step-item"><div class="guide-num">1</div><div><strong>Buka Portal Siswa &amp; Verifikasi Identitas</strong><br>Buka tab <strong>Portal Siswa</strong> (atau tautan langsung dari wali kelas/grup WA sekolah), lalu masukkan <strong>NISN (10 digit)</strong> dan <strong>Tanggal Lahir</strong> ananda. Hanya data milik ananda sendiri yang akan tampil.</div></div>',
           '    <div class="guide-step-item"><div class="guide-num">2</div><div><strong>Isi Rincian Penggunaan Dana PIP</strong><br>Catat tanggal pencairan bank, uang saku (maksimal Rp 200.000), nama &amp; nomor WA wali, lalu tambahkan rincian belanja kebutuhan sekolah (seragam, sepatu hitam, tas, buku/LKS, ATK). Pastikan sisa saldo tidak negatif.</div></div>',
-          '    <div class="guide-step-item"><div class="guide-num">3</div><div><strong>Foto Langsung 4 Bukti Laporan + Berkas KTP/KK/Akta</strong><br>Gunakan kamera HP untuk mengambil: (1) Foto ananda memegang uang + buku tabungan/ATM, (2) Foto struk penarikan bank, (3) Foto nota belanja, (4) Foto barang yang dibeli; serta fotokopi/foto KTP Bapak &amp; Ibu, Kartu Keluarga, dan Akta Lahir.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">3</div><div><strong>Foto Langsung 4 Bukti Laporan + Berkas KTP/KK/Akta &amp; TTD Wali</strong><br>Gunakan kamera HP untuk mengambil: (1) Foto ananda memegang uang + buku tabungan/ATM, (2) Foto struk penarikan bank, (3) Foto nota belanja, (4) Foto barang yang dibeli; serta fotokopi/foto KTP Bapak &amp; Ibu, Kartu Keluarga, Akta Lahir, dan bubuhkan <strong>Tanda Tangan Wali Murid</strong>. <span style="color:#991b1b; font-weight:700;">Syarat mutlak: Semua foto wajib FOKUS (tidak blur), PRESISI (tidak terpotong), jelas terbaca, dan TIDAK MIRING!</span></div></div>',
           '    <div class="guide-step-item"><div class="guide-num">4</div><div><strong>Kirim ke Petugas PIP &amp; Unduh PDF Arsip</strong><br>Pilih <strong>Kirim Langsung Online</strong> (jika tombol aktif), atau tekan tombol <strong>Kirim via WhatsApp</strong> ke Pak Ilyas / Bu Auliya / Bu Rika lalu lampirkan file <code>Paket-Lapor-PIP-*.json</code>. Jangan lupa unduh file <strong>PDF</strong> untuk simpanan orang tua.</div></div>',
           '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Serahkan Nota Asli &amp; Berkas Fisik ke Sekolah</strong><br>Setelah diverifikasi tim PIP, serahkan berkas fisik cetak + nota asli rangkap 2 kepada petugas pengumpul di sekolah sesuai batas jadwal aktivasi.</div></div>',
           '  </div>',
@@ -2881,109 +3593,27 @@ function renderPetunjukView() {
 // =========================================================================
 
 function renderPengaturanView() {
-  queueMicrotask(() => {
-    const saveCloudBtn = document.getElementById('btn-save-cloud-wa');
-    const copyPortalBtn = document.getElementById('btn-copy-portal-url');
-    const testGasBtn = document.getElementById('btn-test-gas');
-    const openCloudGuideBtn = document.getElementById('btn-open-cloud-guide');
+  const p = getCache().profil || DEFAULT_PROFIL_SEKOLAH;
+  let workingWaList = JSON.parse(JSON.stringify(getTeamWaContacts(p)));
 
-    if (saveCloudBtn) {
-      saveCloudBtn.addEventListener('click', async () => {
-        const update = {
-          waPetugasIlyas: (document.getElementById('cfg-wa-ilyas')?.value || '').trim(),
-          waPetugasAuliya: (document.getElementById('cfg-wa-auliya')?.value || '').trim(),
-          waPetugasRika: (document.getElementById('cfg-wa-rika')?.value || '').trim(),
-          gasWebhookUrl: (document.getElementById('cfg-gas-url')?.value || '').trim(),
-          gasToken: (document.getElementById('cfg-gas-token')?.value || '').trim()
-        };
-        await saveProfil(update);
-        showToast('Konfigurasi Portal Siswa, WA Petugas & Cloud tersimpan.');
-      });
-    }
-    if (copyPortalBtn) {
-      copyPortalBtn.addEventListener('click', async () => {
-        const url = buildStudentPortalUrl('');
-        try {
-          await navigator.clipboard.writeText(url);
-          showToast('Link Portal Siswa disalin! Bagikan ke grup WA siswa/orang tua.');
-        } catch {
-          window.prompt('Salin tautan Portal Lapor Siswa berikut:', url);
-        }
-      });
-    }
-    if (testGasBtn) {
-      testGasBtn.addEventListener('click', async () => {
-        const gasUrl = (document.getElementById('cfg-gas-url')?.value || '').trim();
-        const gasToken = (document.getElementById('cfg-gas-token')?.value || '').trim();
-        if (!gasUrl) {
-          showToast('Isi URL Web App Google Apps Script terlebih dahulu.', true);
-          return;
-        }
-        try {
-          testGasBtn.disabled = true;
-          testGasBtn.textContent = 'Menguji...';
-          const sep = gasUrl.includes('?') ? '&' : '?';
-          const res = await fetch(gasUrl + sep + 'action=list&token=' + encodeURIComponent(gasToken));
-          const json = await res.json();
-          if (!json.ok) throw new Error(json.error || 'Token tidak cocok');
-          const totalCloud = Array.isArray(json.items) ? json.items.length : 0;
-          showToast('Koneksi Cloud GAS OK! Ditemukan ' + totalCloud + ' laporan tersimpan.');
-        } catch (err) {
-          showToast('Gagal terhubung ke GAS: ' + err.message, true);
-        } finally {
-          testGasBtn.disabled = false;
-          testGasBtn.textContent = 'Uji Koneksi Cloud';
-        }
-      });
-    }
-    if (openCloudGuideBtn) {
-      openCloudGuideBtn.addEventListener('click', () => {
-        state.petunjukTab = 'cloud';
-        setActiveTab('petunjuk');
-      });
-    }
+  const renderWaRowsHtml = () =>
+    workingWaList
+      .map(
+        (w, idx) =>
+          '<div class="field-grid" style="grid-template-columns:1fr 1fr 1fr auto; align-items:end; gap:0.5rem; margin-bottom:0.5rem; padding:0.55rem; background:#f8fafc; border:1px solid var(--border-soft); border-radius:10px;">' +
+          '  <div class="field"><label>Nama Petugas #' + (idx + 1) + '</label><input class="input" data-wa-idx="' + idx + '" data-wa-field="nama" placeholder="mis. Pak Ilyas" value="' + esc(w.nama || '') + '"></div>' +
+          '  <div class="field"><label>Jabatan / Peran</label><input class="input" data-wa-idx="' + idx + '" data-wa-field="jabatan" placeholder="Ketua Tim PIP" value="' + esc(w.jabatan || '') + '"></div>' +
+          '  <div class="field"><label>No. WhatsApp (08... / 628...)</label><input class="input" data-wa-idx="' + idx + '" data-wa-field="wa" placeholder="08315882350" value="' + esc(w.wa || '') + '"></div>' +
+          '  <div><button type="button" class="btn btn-sm btn-danger" data-wa-del="' + idx + '">Hapus</button></div>' +
+          '</div>'
+      )
+      .join('');
 
-    const changePinForm = document.getElementById('form-change-op-pin');
-    if (changePinForm) {
-      changePinForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const oldPin = document.getElementById('pin-old').value;
-        const newPin = document.getElementById('pin-new').value;
-        const confPin = document.getElementById('pin-confirm').value;
-        if (newPin.trim() !== confPin.trim()) {
-          showToast('Konfirmasi PIN baru tidak sama.', true);
-          return;
-        }
-        const btn = document.getElementById('btn-save-op-pin');
-        try {
-          if (btn) {
-            btn.disabled = true;
-            btn.textContent = 'Menyimpan PIN...';
-          }
-          const res = await changeOperatorPin({ oldPin, newPin });
-          changePinForm.reset();
-          showToast(
-            res.cloudUpdated
-              ? 'PIN Tim Pengelola berhasil diperbarui di perangkat ini & Server Cloud GAS!'
-              : 'PIN Tim Pengelola berhasil diperbarui di perangkat ini.'
-          );
-        } catch (err) {
-          showToast(err.message, true);
-        } finally {
-          if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Simpan PIN Baru';
-          }
-        }
-      });
-    }
-  });
-  const p = getCache().profil;
   mainEl.innerHTML = [
-    '<div class="page-head"><div><h1>Pengaturan Sekolah, Kop Surat &amp; Install Aplikasi Multi-Device</h1><p>Ubah data kepala sekolah, nomor surat, tahun pelajaran, serta cara pasang di HP &amp; Laptop.</p></div></div>',
+    '<div class="page-head"><div><h1>Pengaturan Sekolah, Logo, Stempel, WA Tim &amp; Cloud</h1><p>Ubah identitas sekolah, nomor WhatsApp Tim PIP (langsung terhubung ke Gelembung WA), logo kabupaten/sekolah, stempel/TTD kepala sekolah, serta SK Tim.</p></div></div>',
     '<div class="grid-2">',
     '  <form id="form-profil" class="card">',
-    '    <div class="card-title">Identitas Sekolah &amp; Pejabat Penandatangan</div>',
+    '    <div class="card-title">Identitas Sekolah, Pejabat Penandatangan &amp; Nomor WA Tim PIP</div>',
     '    <div class="field-grid">',
     '      <div class="field"><label>Nama Sekolah (Kop)</label><input class="input" name="namaSekolah" value="', esc(p.namaSekolah), '"></div>',
     '      <div class="field"><label>Nomenklatur Singkat</label><input class="input" name="nomenklatur" value="', esc(p.nomenklatur), '"></div>',
@@ -3000,38 +3630,78 @@ function renderPengaturanView() {
     '      <div class="field"><label>Unit Bank Penyalur</label><input class="input" name="namaBankUker" value="', esc(p.namaBankUker), '"></div>',
     '      <div class="field"><label>Petugas Pengumpul Berkas</label><input class="input" name="petugasPenyerahan" value="', esc(p.petugasPenyerahan), '"></div>',
     '    </div>',
-    '    <div class="btn-row" style="margin-top:0.9rem;"><button class="btn btn-emerald" type="submit">Simpan Pengaturan Sekolah</button></div>',
+    '    <div style="margin-top:1rem; padding-top:0.85rem; border-top:1px dashed var(--border);">',
+    '      <div class="card-title" style="font-size:0.92rem; margin-bottom:0.5rem;">Nomor WhatsApp Tim PIP (Terhubung ke Gelembung WA Pojok Bawah &amp; Portal Siswa) <button type="button" class="btn btn-sm btn-blue" id="btn-add-wa-tim">+ Tambah Kontak WA</button></div>',
+    '      <div id="wa-tim-editor-list">', renderWaRowsHtml(), '</div>',
+    '    </div>',
+    '    <div class="btn-row" style="margin-top:0.9rem;"><button class="btn btn-emerald" type="submit">Simpan Identitas &amp; WA Tim PIP</button></div>',
     '  </form>',
 
-    '  <div class="card">',
-    '    <div class="card-title">Cara Pasang Aplikasi (Install Multi-Device PWA)</div>',
-    '    <div class="alert alert-info">',
-    '      Aplikasi ini berstandar <strong>Progressive Web App (PWA)</strong>. Setelah di-deploy di GitHub Pages (HTTPS), aplikasi bisa diinstal seperti aplikasi asli tanpa Play Store:',
+    '  <div style="display:flex; flex-direction:column; gap:1rem;">',
+    '    <div class="card" style="margin:0;">',
+    '      <div class="card-title">Logo Kabupaten, Logo Sekolah &amp; Stempel / TTD Kepala Sekolah</div>',
+    '      <p style="font-size:0.83rem; color:var(--slate); margin-top:0;">Unggah atau ubah logo &amp; stempel resmi. Otomatis menempel pada Kop Surat, Cover, Label, Header Aplikasi, Slider Mitra, Ekspor PDF, dan Word (.docx).</p>',
+    '      <div class="brand-asset-grid">',
+    '        <div class="brand-asset-card">',
+    '          <strong style="font-size:0.82rem;">1. Logo Kabupaten</strong>',
+    '          <div class="brand-asset-preview"><img src="', esc(p.logoKabDataUrl || './assets/img/logo-mojokerto.png'), '" alt="Logo Kabupaten"></div>',
+    '          <div class="btn-row">',
+    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ubah Logo<input type="file" accept="image/*" class="hidden" data-asset-upload="logoKabDataUrl"></label>',
+    p.logoKabDataUrl ? '<button type="button" class="btn btn-sm btn-danger" data-asset-reset="logoKabDataUrl">Default</button>' : '',
+    '          </div>',
+    '        </div>',
+    '        <div class="brand-asset-card">',
+    '          <strong style="font-size:0.82rem;">2. Logo Sekolah</strong>',
+    '          <div class="brand-asset-preview"><img src="', esc(p.logoSekolahDataUrl || './assets/img/logo-smpn1.png'), '" alt="Logo Sekolah"></div>',
+    '          <div class="btn-row">',
+    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ubah Logo<input type="file" accept="image/*" class="hidden" data-asset-upload="logoSekolahDataUrl"></label>',
+    p.logoSekolahDataUrl ? '<button type="button" class="btn btn-sm btn-danger" data-asset-reset="logoSekolahDataUrl">Default</button>' : '',
+    '          </div>',
+    '        </div>',
+    '        <div class="brand-asset-card">',
+    '          <strong style="font-size:0.82rem;">3. Stempel &amp; TTD Kepsek</strong>',
+    '          <div class="brand-asset-preview"><img src="', esc(p.stempelTtdDataUrl || './assets/img/stempel-ttd.png'), '" alt="Stempel & TTD Kepsek"></div>',
+    '          <div class="btn-row">',
+    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Insert / Ubah<input type="file" accept="image/*" class="hidden" data-asset-upload="stempelTtdDataUrl"></label>',
+    p.stempelTtdDataUrl ? '<button type="button" class="btn btn-sm btn-danger" data-asset-reset="stempelTtdDataUrl">Default</button>' : '',
+    '          </div>',
+    '        </div>',
+    '      </div>',
+    '      <small style="color:var(--muted); display:block; margin-top:0.55rem;">Tips: Gunakan file PNG berlatar transparan untuk Logo Sekolah &amp; Stempel/TTD agar menempel mulus tanpa menutupi teks surat.</small>',
     '    </div>',
-    '    <ul style="font-size:0.87rem; line-height:1.65; padding-left:1.2rem;">',
-    '      <li><strong>Windows / Mac (Chrome atau Microsoft Edge):</strong> Klik tombol <strong>Install App</strong> di pojok kanan atas aplikasi atau ikon layar berpanah di address bar browser.</li>',
-    '      <li><strong>HP Android (Chrome):</strong> Buka link GitHub Pages sekolah &rarr; ketuk titik tiga kanan atas &rarr; pilih <strong>Tambahkan ke Layar Utama / Install App</strong>.</li>',
-    '      <li><strong>iPhone / iPad (Safari):</strong> Ketuk ikon <strong>Bagikan (Share)</strong> di bawah layar &rarr; pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>',
-    '      <li><strong>Mode Offline:</strong> Setelah dibuka sekali, seluruh formulir, aset stempel, serta tombol ekspor DOCX/PDF/Excel tetap berjalan walau internet mati.</li>',
-    '    </ul>',
-    '    <div class="btn-row" style="margin-top:0.75rem;">',
+
+    '    <div class="card" style="margin:0;">',
+    '      <div class="card-title">Dokumen SK Tim Pengelola PIP (Editabel)</div>',
+    '      <p style="font-size:0.84rem; color:var(--slate); margin-top:0;">Sesuaikan nomor SK, tanggal, konsiderans Menimbang/Mengingat, diktum, serta daftar anggota Tim PIP &amp; uraian tugasnya.</p>',
+    '      <div class="btn-row">',
+    '        <button type="button" class="btn btn-emerald" id="btn-settings-edit-sk">Edit SK Tim PIP</button>',
+    '        <button type="button" class="btn btn-primary" id="btn-settings-print-sk">Buka Pratinjau Cetak SK Tim</button>',
+    '      </div>',
+    '    </div>',
+
+    '    <div class="card" style="margin:0;">',
+    '      <div class="card-title">Pasang Aplikasi Multi-Device PWA &amp; Pembaruan</div>',
+    '      <ul style="font-size:0.84rem; line-height:1.58; padding-left:1.15rem; margin:0.25rem 0 0.7rem;">',
+    '        <li><strong>Windows / Mac (Chrome / Edge):</strong> Klik tombol <strong>Install App</strong> di pojok kanan atas aplikasi.</li>',
+    '        <li><strong>HP Android (Chrome):</strong> Ketuk titik tiga &rarr; <strong>Tambahkan ke Layar Utama / Install App</strong>.</li>',
+    '        <li><strong>iPhone / iPad (Safari):</strong> Ketuk <strong>Bagikan (Share)</strong> &rarr; <strong>Add to Home Screen</strong>.</li>',
+    '      </ul>',
     '      <button type="button" class="btn btn-sm btn-blue" id="btn-check-update-settings">Cek Pembaruan Aplikasi (v', APP_VERSION, ')</button>',
     '    </div>',
     '  </div>',
     '</div>',
 
     '<div class="card">',
-    '  <div class="card-title">Pengaturan Portal Lapor Siswa, WA Petugas &amp; Server Cloud (Google Apps Script Opsional)</div>',
+    '  <div class="card-title">Server Cloud Gratis (Google Apps Script) &amp; Sinkronisasi Publik Multi-Perangkat</div>',
     '  <div class="field-grid">',
-    '    <div class="field"><label>No. WA Pak Ilyas (628...)</label><input class="input" id="cfg-wa-ilyas" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasIlyas || ''), '"></div>',
-    '    <div class="field"><label>No. WA Bu Auliya (628...)</label><input class="input" id="cfg-wa-auliya" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasAuliya || ''), '"></div>',
-    '    <div class="field"><label>No. WA Bu Rika (628...)</label><input class="input" id="cfg-wa-rika" placeholder="628xxxxxxxxxx" value="', esc(p.waPetugasRika || ''), '"></div>',
-    '    <div class="field"><label>URL Web App Google Apps Script (Opsional)</label><input class="input" id="cfg-gas-url" placeholder="https://script.google.com/macros/s/.../exec" value="', esc(p.gasWebhookUrl || ''), '"></div>',
+    '    <div class="field"><label>URL Web App Google Apps Script</label><input class="input" id="cfg-gas-url" placeholder="https://script.google.com/macros/s/.../exec" value="', esc(p.gasWebhookUrl || ''), '"></div>',
     '    <div class="field"><label>Token Keamanan Cloud GAS</label><input class="input" id="cfg-gas-token" value="', esc(p.gasToken || 'PIP-SMPN1-2026'), '"></div>',
     '  </div>',
     '  <div class="btn-row" style="margin-top:0.85rem;">',
-    '    <button class="btn btn-emerald" type="button" id="btn-save-cloud-wa">Simpan Pengaturan Portal &amp; Cloud</button>',
-    '    <button class="btn btn-primary" type="button" id="btn-copy-portal-url">Salin Link Portal Siswa Global</button>',
+    '    <button class="btn btn-emerald" type="button" id="btn-save-cloud-wa">Simpan &amp; Terapkan Konfigurasi Cloud</button>',
+    '    <button class="btn btn-primary" type="button" id="btn-push-public-cloud">Publikasikan Identitas, Logo &amp; WA ke Cloud</button>',
+    '    <button class="btn" type="button" id="btn-pull-public-cloud">Tarik Pengaturan dari Cloud</button>',
+    '    <button class="btn" type="button" id="btn-copy-portal-url">Salin Link Portal Siswa</button>',
     '    <button class="btn btn-blue" type="button" id="btn-test-gas">Uji Koneksi Cloud</button>',
     '    <button class="btn" type="button" id="btn-open-cloud-guide">Petunjuk Setup Cloud</button>',
     '  </div>',
@@ -3040,8 +3710,8 @@ function renderPengaturanView() {
     '<div class="card">',
     '  <div class="card-title">Keamanan Akses &amp; Ubah PIN Tim Pengelola PIP</div>',
     '  <p style="font-size:0.85rem; color:var(--slate); margin-top:0;">',
-    '    Seluruh menu administrasi (Dashboard, Data &amp; Foto, Pusat Cetak, SK Nominasi, dan Pengaturan) terkunci oleh PIN Tim Pengelola.',
-    '    PIN bawaan aplikasi adalah <code>PIP2026</code> &mdash; Anda dapat mengubahnya kapan saja di bawah ini.',
+    '    Menu administrasi (Data &amp; Foto, Pusat Cetak, SK Nominasi, Dokumen Tim, Impor/Sync, dan Pengaturan) terkunci oleh PIN Tim Pengelola.',
+    '    PIN bawaan aplikasi adalah <code>PIP2026</code> &mdash; ubah PIN berkala di bawah ini.',
     '  </p>',
     '  <form id="form-change-op-pin">',
     '    <div class="field-grid">',
@@ -3056,6 +3726,88 @@ function renderPengaturanView() {
     '</div>'
   ].join('');
 
+  const bindWaEditorEvents = () => {
+    const host = document.getElementById('wa-tim-editor-list');
+    if (!host) return;
+    host.querySelectorAll('[data-wa-idx]').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        workingWaList[Number(inp.dataset.waIdx)][inp.dataset.waField] = e.target.value;
+      });
+    });
+    host.querySelectorAll('[data-wa-del]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (workingWaList.length <= 1) {
+          showToast('Sisakan minimal 1 nomor WA petugas Tim PIP.', true);
+          return;
+        }
+        workingWaList.splice(Number(b.dataset.waDel), 1);
+        host.innerHTML = renderWaRowsHtml();
+        bindWaEditorEvents();
+      });
+    });
+  };
+  bindWaEditorEvents();
+
+  const addWaBtn = document.getElementById('btn-add-wa-tim');
+  if (addWaBtn) {
+    addWaBtn.addEventListener('click', () => {
+      workingWaList.push({ id: 'wa-' + Date.now(), nama: '', jabatan: 'Tim PIP Sekolah', wa: '' });
+      const host = document.getElementById('wa-tim-editor-list');
+      if (host) {
+        host.innerHTML = renderWaRowsHtml();
+        bindWaEditorEvents();
+      }
+    });
+  }
+
+  mainEl.querySelectorAll('[data-asset-upload]').forEach((inp) => {
+    inp.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const key = inp.dataset.assetUpload;
+      try {
+        const dataUrl = await compressBrandAssetFile(file, key === 'stempelTtdDataUrl' ? 720 : 480);
+        await saveProfil({ [key]: dataUrl });
+        applyBrandLogosToShell();
+        const profNow = getCache().profil || {};
+        if (String(profNow.gasWebhookUrl || '').trim()) {
+          try {
+            await pushPublicProfilToGasCloud(profNow.gasWebhookUrl, profNow.gasToken, profNow);
+            showToast('Aset gambar diperbarui & disinkronkan ke Cloud Sekolah!');
+          } catch {
+            showToast('Aset gambar tersimpan di perangkat ini (gagal sinkron Cloud).');
+          }
+        } else {
+          showToast('Aset gambar resmi berhasil dipasang pada semua dokumen!');
+        }
+        renderPengaturanView();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
+  mainEl.querySelectorAll('[data-asset-reset]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const key = b.dataset.assetReset;
+      await saveProfil({ [key]: '' });
+      applyBrandLogosToShell();
+      const profNow = getCache().profil || {};
+      if (String(profNow.gasWebhookUrl || '').trim()) {
+        try {
+          await pushPublicProfilToGasCloud(profNow.gasWebhookUrl, profNow.gasToken, profNow);
+        } catch {}
+      }
+      showToast('Aset dikembalikan ke gambar bawaan aplikasi.');
+      renderPengaturanView();
+    });
+  });
+
+  const editSkBtn = document.getElementById('btn-settings-edit-sk');
+  if (editSkBtn) editSkBtn.addEventListener('click', () => openSkTimEditorModal());
+  const printSkBtn = document.getElementById('btn-settings-print-sk');
+  if (printSkBtn) printSkBtn.addEventListener('click', () => openInPrintCenter('sk_tim'));
+
   const checkUpdateSettingsBtn = document.getElementById('btn-check-update-settings');
   if (checkUpdateSettingsBtn) {
     checkUpdateSettingsBtn.addEventListener('click', () => checkForAppUpdate(true));
@@ -3066,10 +3818,181 @@ function renderPengaturanView() {
     const data = Object.fromEntries(new FormData(e.target).entries());
     data.noSuratPemberitahuan = data.noSuratKet;
     data.tglSuratPemberitahuan = data.tglSuratKet;
+    const cleanedWa = workingWaList
+      .map((w, i) => ({
+        id: w.id || 'wa-' + (i + 1),
+        nama: String(w.nama || '').trim(),
+        jabatan: String(w.jabatan || 'Tim PIP').trim(),
+        wa: String(w.wa || '').replace(/[^\d]/g, '')
+      }))
+      .filter((w) => w.nama && w.wa);
+    data.waTimList = cleanedWa;
+    if (cleanedWa[0]) data.waPetugasIlyas = cleanedWa[0].wa;
+    if (cleanedWa[1]) data.waPetugasAuliya = cleanedWa[1].wa;
+    if (cleanedWa[2]) data.waPetugasRika = cleanedWa[2].wa;
+
     await saveProfil(data);
-    renderPartnerLogoSlider(document.getElementById('partner-slider-root'), getCache().profil);
-    showToast('Pengaturan sekolah berhasil diperbarui.');
+    applyBrandLogosToShell();
+    initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+
+    const profNow = getCache().profil || {};
+    if (String(profNow.gasWebhookUrl || '').trim()) {
+      try {
+        await pushPublicProfilToGasCloud(profNow.gasWebhookUrl, profNow.gasToken, profNow);
+        showToast('Identitas & WA Tim PIP disimpan dan dikirim ke Cloud agar aktif di HP siswa!');
+        renderPengaturanView();
+        return;
+      } catch {}
+    }
+    showToast('Pengaturan sekolah & daftar WA Tim PIP diperbarui.');
+    renderPengaturanView();
   });
+
+  const saveCloudBtn = document.getElementById('btn-save-cloud-wa');
+  if (saveCloudBtn) {
+    saveCloudBtn.addEventListener('click', async () => {
+      const update = {
+        gasWebhookUrl: (document.getElementById('cfg-gas-url')?.value || '').trim(),
+        gasToken: (document.getElementById('cfg-gas-token')?.value || '').trim()
+      };
+      await saveProfil(update);
+      showToast('URL & Token Cloud Google Apps Script tersimpan.');
+    });
+  }
+
+  const pushPubBtn = document.getElementById('btn-push-public-cloud');
+  if (pushPubBtn) {
+    pushPubBtn.addEventListener('click', async () => {
+      const gasUrl = (document.getElementById('cfg-gas-url')?.value || '').trim();
+      const gasToken = (document.getElementById('cfg-gas-token')?.value || '').trim();
+      await saveProfil({ gasWebhookUrl: gasUrl, gasToken });
+      if (!gasUrl) {
+        showToast('Isi URL Web App GAS terlebih dahulu.', true);
+        return;
+      }
+      try {
+        pushPubBtn.disabled = true;
+        pushPubBtn.textContent = 'Menyinkronkan...';
+        await pushPublicProfilToGasCloud(gasUrl, gasToken, getCache().profil);
+        showToast('Identitas, Logo, Stempel, WA Tim & SK Tim berhasil dipublikasikan ke Cloud GAS!');
+      } catch (err) {
+        showToast('Gagal kirim ke Cloud GAS: ' + err.message, true);
+      } finally {
+        pushPubBtn.disabled = false;
+        pushPubBtn.textContent = 'Publikasikan Identitas, Logo & WA ke Cloud';
+      }
+    });
+  }
+
+  const pullPubBtn = document.getElementById('btn-pull-public-cloud');
+  if (pullPubBtn) {
+    pullPubBtn.addEventListener('click', async () => {
+      const gasUrl = (document.getElementById('cfg-gas-url')?.value || '').trim();
+      const gasToken = (document.getElementById('cfg-gas-token')?.value || '').trim();
+      if (!gasUrl) {
+        showToast('Isi URL Web App GAS terlebih dahulu.', true);
+        return;
+      }
+      try {
+        pullPubBtn.disabled = true;
+        pullPubBtn.textContent = 'Menarik...';
+        const res = await pullPublicProfilFromGasCloud(gasUrl, gasToken);
+        if (!res.ok) throw new Error('Belum ada data pengaturan tersimpan di Cloud / Code.gs belum diperbarui.');
+        applyBrandLogosToShell();
+        initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+        showToast('Pengaturan publik (Logo, Stempel, WA Tim & SK Tim) berhasil ditarik dari Cloud!');
+        renderPengaturanView();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        pullPubBtn.disabled = false;
+        pullPubBtn.textContent = 'Tarik Pengaturan dari Cloud';
+      }
+    });
+  }
+
+  const copyPortalBtn = document.getElementById('btn-copy-portal-url');
+  if (copyPortalBtn) {
+    copyPortalBtn.addEventListener('click', async () => {
+      const url = buildStudentPortalUrl('');
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('Link Portal Siswa disalin! Bagikan ke grup WA siswa/orang tua.');
+      } catch {
+        window.prompt('Salin tautan Portal Lapor Siswa berikut:', url);
+      }
+    });
+  }
+
+  const testGasBtn = document.getElementById('btn-test-gas');
+  if (testGasBtn) {
+    testGasBtn.addEventListener('click', async () => {
+      const gasUrl = (document.getElementById('cfg-gas-url')?.value || '').trim();
+      const gasToken = (document.getElementById('cfg-gas-token')?.value || '').trim();
+      if (!gasUrl) {
+        showToast('Isi URL Web App Google Apps Script terlebih dahulu.', true);
+        return;
+      }
+      try {
+        testGasBtn.disabled = true;
+        testGasBtn.textContent = 'Menguji...';
+        const sep = gasUrl.includes('?') ? '&' : '?';
+        const res = await fetch(gasUrl + sep + 'action=list&token=' + encodeURIComponent(gasToken));
+        const json = await res.json();
+        if (!json.ok) throw new Error(json.error || 'Token tidak cocok');
+        const totalCloud = Array.isArray(json.items) ? json.items.length : 0;
+        showToast('Koneksi Cloud GAS OK! Ditemukan ' + totalCloud + ' laporan tersimpan.');
+      } catch (err) {
+        showToast('Gagal terhubung ke GAS: ' + err.message, true);
+      } finally {
+        testGasBtn.disabled = false;
+        testGasBtn.textContent = 'Uji Koneksi Cloud';
+      }
+    });
+  }
+
+  const openCloudGuideBtn = document.getElementById('btn-open-cloud-guide');
+  if (openCloudGuideBtn) {
+    openCloudGuideBtn.addEventListener('click', () => {
+      state.petunjukTab = 'cloud';
+      setActiveTab('petunjuk');
+    });
+  }
+
+  const changePinForm = document.getElementById('form-change-op-pin');
+  if (changePinForm) {
+    changePinForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const oldPin = document.getElementById('pin-old').value;
+      const newPin = document.getElementById('pin-new').value;
+      const confPin = document.getElementById('pin-confirm').value;
+      if (newPin.trim() !== confPin.trim()) {
+        showToast('Konfirmasi PIN baru tidak sama.', true);
+        return;
+      }
+      const btn = document.getElementById('btn-save-op-pin');
+      try {
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Menyimpan PIN...';
+        }
+        const res = await changeOperatorPin({ oldPin, newPin });
+        changePinForm.reset();
+        showToast(
+          res.cloudUpdated
+            ? 'PIN Tim Pengelola berhasil diperbarui di perangkat ini & Server Cloud GAS!'
+            : 'PIN Tim Pengelola berhasil diperbarui di perangkat ini.'
+        );
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Simpan PIN Baru';
+        }
+      }
+    });
+  }
 }
 
 // =========================================================================
@@ -3078,7 +4001,7 @@ function renderPengaturanView() {
 
 function bindGlobalNavigation() {
   document.getElementById('btn-brand-home').addEventListener('click', () => {
-    setActiveTab(isOperatorUnlocked() ? 'dashboard' : 'lapor');
+    setActiveTab('dashboard');
   });
 
   const opLoginBtn = document.getElementById('btn-operator-login');
@@ -3091,7 +4014,7 @@ function bindGlobalNavigation() {
     opLockBtn.addEventListener('click', () => {
       setOperatorUnlockedState(false);
       showToast('Menu admin dikunci kembali ke Mode Aman Siswa.');
-      setActiveTab('lapor');
+      setActiveTab('dashboard');
     });
   }
 
@@ -3108,12 +4031,15 @@ function bindGlobalNavigation() {
     await initDatabase(true);
     const prof = getCache().profil || {};
     if (String(prof.gasWebhookUrl || '').trim()) {
-      try {
-        await pullAgendasFromGasCloud(prof.gasWebhookUrl, prof.gasToken);
-      } catch {}
+      await Promise.allSettled([
+        pullAgendasFromGasCloud(prof.gasWebhookUrl, prof.gasToken),
+        pullPublicProfilFromGasCloud(prof.gasWebhookUrl, prof.gasToken)
+      ]);
+      applyBrandLogosToShell();
+      initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
     }
     renderCurrentView();
-    showToast('Data & agenda disinkronkan ulang.');
+    showToast('Data, logo, WA tim & agenda disinkronkan ulang.');
     maybeNotifyUpcomingAgendas(true);
   });
 
@@ -3319,7 +4245,7 @@ function setupServiceWorkerAndUpdates() {
 }
 
 function maybeNotifyUpcomingAgendas(forceCheck = false) {
-  const isStudentMode = document.body.classList.contains('portal-student-mode') || state.activeTab === 'lapor';
+  const isStudentMode = !isOperatorUnlocked() || state.activeTab === 'lapor';
   const list = getUpcomingAgendas({ includeTeamOnly: !isStudentMode, maxDaysAhead: 14 }).filter(
     (a) => a.notifyActive !== false
   );
@@ -3342,7 +4268,7 @@ async function bootstrap() {
   bindGlobalNavigation();
   try {
     await initDatabase();
-    renderPartnerLogoSlider(document.getElementById('partner-slider-root'), getCache().profil);
+    applyBrandLogosToShell();
     initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
     const params = new URLSearchParams(window.location.search);
     const modeParam = params.get('mode');
@@ -3355,7 +4281,13 @@ async function bootstrap() {
     const unlocked = isOperatorUnlocked() && modeParam !== 'lapor';
     setOperatorUnlockedState(unlocked);
     if (!unlocked) {
-      state.activeTab = hashTab === 'petunjuk' ? 'petunjuk' : 'lapor';
+      if (modeParam === 'lapor' || nisnParam) {
+        state.activeTab = 'lapor';
+      } else if (hashTab === 'dashboard' || hashTab === 'lapor' || hashTab === 'petunjuk') {
+        state.activeTab = hashTab;
+      } else {
+        state.activeTab = 'dashboard';
+      }
     } else if (validTabs.includes(hashTab)) {
       state.activeTab = hashTab;
     } else {
@@ -3369,10 +4301,19 @@ async function bootstrap() {
 
     const prof = getCache().profil || {};
     if (String(prof.gasWebhookUrl || '').trim()) {
-      pullAgendasFromGasCloud(prof.gasWebhookUrl, prof.gasToken)
-        .then((res) => {
-          if (res && res.ok) {
-            if (state.activeTab === 'dashboard' || state.activeTab === 'lapor') {
+      Promise.allSettled([
+        pullAgendasFromGasCloud(prof.gasWebhookUrl, prof.gasToken),
+        pullPublicProfilFromGasCloud(prof.gasWebhookUrl, prof.gasToken)
+      ])
+        .then((results) => {
+          const agOk = results[0] && results[0].status === 'fulfilled' && results[0].value && results[0].value.ok;
+          const pubOk = results[1] && results[1].status === 'fulfilled' && results[1].value && results[1].value.ok;
+          if (pubOk) {
+            applyBrandLogosToShell();
+            initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+          }
+          if (agOk || pubOk) {
+            if (state.activeTab === 'dashboard' || state.activeTab === 'lapor' || state.activeTab === 'pengaturan') {
               renderCurrentView();
             }
             maybeNotifyUpcomingAgendas(false);

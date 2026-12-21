@@ -1,4 +1,5 @@
 import { computeUsageTotals, createDefaultBerkas, createDefaultUsage, formatRupiah } from './db.js';
+import { DEFAULT_SK_TIM_CONFIG } from './seed-data.js';
 
 export const PAPER_PROFILES = {
   A4: { label: 'A4 (210 × 297 mm)', wMm: 210, hMm: 297 },
@@ -217,9 +218,11 @@ function pageWrap(innerHtml, opts = {}) {
 }
 
 function renderKopSurat(profil, compact = false) {
+  const logoKabSrc = profil.logoKabDataUrl || './assets/img/logo-mojokerto.png';
+  const logoSmpSrc = profil.logoSekolahDataUrl || './assets/img/logo-smpn1.png';
   return [
     '<div class="kop-surat', compact ? ' kop-compact' : '', '">',
-    '  <div class="kop-logo"><img src="./assets/img/logo-mojokerto.png" alt="Logo Kab. Mojokerto"></div>',
+    '  <div class="kop-logo"><img src="', logoKabSrc, '" alt="Logo Kab. Mojokerto"></div>',
     '  <div class="kop-text">',
     '    <div class="kop-pemkab">', esc(profil.pemerintahKab || 'PEMERINTAH KABUPATEN MOJOKERTO'), '</div>',
     '    <div class="kop-dinas">', esc(profil.dinas || 'DINAS PENDIDIKAN'), '</div>',
@@ -228,7 +231,7 @@ function renderKopSurat(profil, compact = false) {
     '    <div class="kop-addr">Email : ', esc(profil.email), ' &nbsp;|&nbsp; Fb : ', esc(profil.facebook), '</div>',
     '    <div class="kop-ids">NPSN. ', esc(profil.npsn), ' &nbsp;&nbsp;&nbsp; NSS. ', esc(profil.nss), ' &nbsp;&nbsp;&nbsp; NIS. ', esc(profil.nis), '</div>',
     '  </div>',
-    '  <div class="kop-logo"><img src="./assets/img/logo-smpn1.png" alt="Logo SMPN 1 Gondang"></div>',
+    '  <div class="kop-logo"><img src="', logoSmpSrc, '" alt="Logo SMPN 1 Gondang"></div>',
     '</div>'
   ].join('');
 }
@@ -237,8 +240,9 @@ function renderTtdBlock(profil, tanggalText, opts = {}, useDefinitif = false) {
   const namaKepsek = useDefinitif ? (profil.kepalaDefinitif || profil.kepalaSekolah) : profil.kepalaSekolah;
   const nipKepsek = useDefinitif ? (profil.nipDefinitif || profil.nipKepalaSekolah) : profil.nipKepalaSekolah;
   const jabatan = useDefinitif ? 'Kepala SMPN 1 Gondang,' : (profil.jabatanSingkat || 'Plt. Kepala SMPN 1 Gondang,');
+  const stempelSrc = profil.stempelTtdDataUrl || './assets/img/stempel-ttd.png';
   const stampHtml = opts.includeStamp !== false
-    ? '<img class="stempel-overlay" src="./assets/img/stempel-ttd.png" alt="Stempel & TTD">'
+    ? '<img class="stempel-overlay" src="' + stempelSrc + '" alt="Stempel & TTD">'
     : '';
 
   return [
@@ -272,6 +276,11 @@ function renderKeyValueRows(rows) {
 // 1. SURAT KETERANGAN PENERIMA PIP
 export function renderSuratKeterangan(student, profil, opts = {}) {
   const ttl = [student.tempatLahir, student.tanggalLahir].filter(Boolean).join(', ');
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
+
   const html = [
     renderKopSurat(profil),
     '<div class="doc-title-block">',
@@ -327,6 +336,11 @@ export function renderSuratKeterangan(student, profil, opts = {}) {
 export function renderSuratPemberitahuan(student, profil, opts = {}) {
   const ttl = [student.tempatLahir, student.tanggalLahir].filter(Boolean).join(', ');
   const statusLabel = /aktivasi/i.test(student.keteranganPencairan) ? 'Penerima Aktivasi Rekening PIP' : 'Penerima PIP';
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
+
   const html = [
     renderKopSurat(profil, true),
     '<div class="doc-title-block compact">',
@@ -375,6 +389,7 @@ export function renderSuratPemberitahuan(student, profil, opts = {}) {
     '      <div>&bull; Foto ananda pegang uang &amp; struk pencairan + ATM</div>',
     '      <div>&bull; Foto nota &amp; barang kebutuhan sekolah</div>',
     '      <div>&bull; FK Akta Lahir, FK KTP Bapak/Ibu (atas bawah 1 halaman), FK KK</div>',
+    '      <div style="margin-top:3px; color:#991b1b;"><strong>Syarat Foto Upload:</strong> Seluruh foto yang dikirim wajib <strong>FOKUS/JELAS, LURUS PRESISI, TIDAK BOLEH MIRING/TERBALIK</strong>, dan tidak terpotong.</div>',
     '    </div>',
     '  </div>',
     '</div>',
@@ -400,8 +415,9 @@ export function renderSuratPemberitahuan(student, profil, opts = {}) {
 }
 
 // 3. FORM ISIAN PENGGUNAAN DANA PIP
-export function renderFormPenggunaanDana(student, usageInput, profil, opts = {}) {
+export function renderFormPenggunaanDana(student, usageInput, profil, opts = {}, berkasInput = null) {
   const usage = usageInput || createDefaultUsage(student);
+  const berkas = berkasInput || opts.berkas || null;
   const totals = computeUsageTotals(usage, student.nominal);
   const items = Array.isArray(usage.items) ? usage.items : [];
 
@@ -447,6 +463,11 @@ export function renderFormPenggunaanDana(student, usageInput, profil, opts = {})
         '</tr>'
     )
     .join('');
+
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     '<div class="form-lap-header">',
@@ -512,7 +533,7 @@ export function renderFormPenggunaanDana(student, usageInput, profil, opts = {})
     '    <div>', esc(usage.tanggalLaporan || 'Mojokerto, .................... 2026'), '</div>',
     '    <div>Mengetahui,</div>',
     '    <div>Wali Murid,</div>',
-    '    <div class="wali-sign-gap"></div>',
+    waliSignGapHtml,
     '    <div class="fw-bold">(', esc(usage.namaWaliPenandatangan || '........................................'), ')</div>',
     '  </div>',
     '</div>'
@@ -544,6 +565,11 @@ export function renderFotoLaporan(student, berkasInput, opts = {}) {
       );
     })
     .join('');
+
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     '<div class="attach-header">',
@@ -641,7 +667,7 @@ export function renderBerkasPendukung(student, berkasInput, opts = {}) {
 // 6. PAKET GABUNGAN
 export function renderFormDanaPlusBerkas(student, usage, berkas, profil, opts = {}) {
   return (
-    renderFormPenggunaanDana(student, usage, profil, opts) +
+    renderFormPenggunaanDana(student, usage, profil, opts, berkas) +
     renderFotoLaporan(student, berkas, opts) +
     renderBerkasPendukung(student, berkas, opts)
   );
@@ -653,7 +679,7 @@ export function renderPaketLengkap(student, usage, berkas, profil, opts = {}) {
     parts.push(renderSuratKeterangan(student, profil, opts));
   }
   parts.push(renderSuratPemberitahuan(student, profil, opts));
-  parts.push(renderFormPenggunaanDana(student, usage, profil, opts));
+  parts.push(renderFormPenggunaanDana(student, usage, profil, opts, berkas));
   parts.push(renderFotoLaporan(student, berkas, opts));
   parts.push(renderBerkasPendukung(student, berkas, opts));
   return parts.join('');
@@ -661,6 +687,11 @@ export function renderPaketLengkap(student, usage, berkas, profil, opts = {}) {
 
 // 7. SK NOMINASI - SURAT KETERANGAN AKTIVASI & TANDA TERIMA
 export function renderSkNominasiAktivasi(nomStudent, totalNominasi, profil, opts = {}) {
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
+
   const html = [
     renderKopSurat(profil, true),
     '<div class="doc-title-block compact">',
@@ -831,6 +862,11 @@ export function renderRekapNotaKolektif(students, penggunaanMap, profil, opts = 
     })
     .join('');
 
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
+
   const html = [
     '<div class="doc-title-block compact">',
     '  <div class="doc-title">REKAPITULASI PEMANFAATAN &amp; NOTA DANA PIP</div>',
@@ -855,13 +891,23 @@ export function renderRekapNotaKolektif(students, penggunaanMap, profil, opts = 
 }
 
 // 10. SURAT PERNYATAAN ORANG TUA
-export function renderSuratPernyataan(student, usageInput, profil, opts = {}) {
+export function renderSuratPernyataan(student, usageInput, profil, opts = {}, berkasInput = null) {
   const usage = usageInput || createDefaultUsage(student);
+  const berkas = berkasInput || opts.berkas || null;
+  const waliTtdHtml =
+    berkas && berkas.ttdWali
+      ? '<img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid">'
+      : '';
   const ttl = [student.tempatLahir, student.tanggalLahir].filter(Boolean).join(', ');
   const items = (usage.items || []).filter((it) => Number(it.jumlah) > 0);
   const itemsText = items
     .map((it, i) => `${i + 1}. ${it.uraian} (${formatRupiah(it.jumlah)}) — ${it.adaNota === false ? 'Nota Tidak Ada' : 'Nota Ada'}`)
     .join('<br>');
+
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     renderKopSurat(profil, true),
@@ -895,7 +941,7 @@ export function renderSuratPernyataan(student, usageInput, profil, opts = {}) {
     '  <div class="ttd-box">',
     '    <div class="ttd-tgl">Gondang, .................... 2026</div>',
     '    <div class="ttd-jab">Yang Membuat Pernyataan,</div>',
-    '    <div class="ttd-space"></div>',
+    '    <div class="ttd-space">', waliTtdHtml, '</div>',
     '    <div class="ttd-nama">', esc(usage.namaWaliPenandatangan || student.namaIbuKandung || student.namaAyah || '................................'), '</div>',
     '    <div class="ttd-nip">Orang Tua / Wali Murid</div>',
     '  </div>',
@@ -906,6 +952,11 @@ export function renderSuratPernyataan(student, usageInput, profil, opts = {}) {
 
 // 11. SURAT KETERANGAN PINDAH / ALIH WALI
 export function renderSuratAlihWali(waliItem, profil, opts = {}) {
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
+
   const html = [
     renderKopSurat(profil),
     '<div class="doc-title-block">',
@@ -955,11 +1006,13 @@ export function renderSuratAlihWali(waliItem, profil, opts = {}) {
 
 // 12. COVER & LABEL DOKUMEN
 export function renderCoverDanLabel(profil, opts = {}) {
+  const logoKabSrc = profil.logoKabDataUrl || './assets/img/logo-mojokerto.png';
+  const logoSmpSrc = profil.logoSekolahDataUrl || './assets/img/logo-smpn1.png';
   const coverPage = [
     '<div class="cover-page-frame">',
     '  <div class="cover-top">',
-    '    <img class="cover-logo" src="./assets/img/logo-mojokerto.png" alt="Logo">',
-    '    <img class="cover-logo" src="./assets/img/logo-smpn1.png" alt="Logo">',
+    '    <img class="cover-logo" src="', logoKabSrc, '" alt="Logo">',
+    '    <img class="cover-logo" src="', logoSmpSrc, '" alt="Logo">',
     '  </div>',
     '  <div class="cover-title">DOKUMEN LAPORAN PIP</div>',
     '  <div class="cover-sub">TAHUN ', esc(String(profil.tahunPelajaran).slice(0, 4)), ' &bull; ', esc(profil.namaSekolah), '</div>',
@@ -988,7 +1041,7 @@ export function renderCoverDanLabel(profil, opts = {}) {
     .map(
       () =>
         '<div class="label-strip">' +
-        '  <img src="./assets/img/logo-smpn1.png" alt="Logo">' +
+        '  <img src="' + logoSmpSrc + '" alt="Logo">' +
         '  <div>' +
         '    <div class="fw-bold">DOKUMEN PIP / TAHUN ' + esc(String(profil.tahunPelajaran).slice(0, 4)) + '</div>' +
         '    <div>' + esc(profil.nomenklatur) + ' &bull; NPSN ' + esc(profil.npsn) + '</div>' +
@@ -1007,35 +1060,43 @@ export function renderCoverDanLabel(profil, opts = {}) {
 
 // 13. SK TIM PIP
 export function renderSkTimPip(profil, opts = {}) {
+  const skCfg = { ...DEFAULT_SK_TIM_CONFIG, ...(profil.skTimConfig || {}) };
+  const tahunPel = profil.tahunPelajaran || '2026/2027';
+  const fillYear = (txt) => String(txt || '').replace(/\{TAHUN\}/g, tahunPel);
   const timRows = (profil.timPengelola || [])
     .map(
-      (t) =>
-        '<tr><td class="ta-center">' + esc(t.no) + '</td><td class="fw-bold">' + esc(t.nama) + '</td><td>' + esc(t.jabatanDinas) + '</td><td>' + esc(t.jabatanTim) + '</td></tr>'
+      (t, i) =>
+        '<tr><td class="ta-center">' + esc(t.no || i + 1) + '</td><td class="fw-bold">' + esc(t.nama) + '</td><td>' + esc(t.jabatanDinas) + '</td><td>' + esc(t.jabatanTim) + '</td></tr>'
     )
     .join('');
+
+  const tugasItems = Array.isArray(skCfg.tugasTim) && skCfg.tugasTim.length
+    ? skCfg.tugasTim
+    : DEFAULT_SK_TIM_CONFIG.tugasTim;
+  const tugasListHtml = tugasItems.map((t) => '  <li>' + esc(t) + '</li>').join('');
 
   const page1 = [
     renderKopSurat(profil, true),
     '<div class="doc-title-block compact">',
     '  <div class="doc-title">KEPUTUSAN KEPALA ', esc(profil.namaSekolah), '</div>',
     '  <div class="doc-nomor">', esc(profil.noSuratTimPip || 'Nomor : 800/119/416-101.47/2026'), '</div>',
-    '  <div class="doc-subtitle">Tentang Penetapan TIM Pengelola Program GNOTA Mandiri dan PIP Tahun Pelajaran ', esc(profil.tahunPelajaran), '</div>',
+    '  <div class="doc-subtitle">', esc(skCfg.tentang), ' Tahun Pelajaran ', esc(tahunPel), '</div>',
     '</div>',
     '<table class="kv-table kv-ultra-compact">',
     renderKeyValueRows([
-      ['Menimbang', 'Bahwa dalam rangka memperlancar pelaksanaan proses belajar mengajar di SMP Negeri 1 Gondang Kabupaten Mojokerto perlu menetapkan pembagian tugas guru dan TAS.'],
-      ['Mengingat', '1. UU No. 20/2003 Sisdiknas; 2. PP 47/2008 Wajib Belajar; 3. PP 48/2008 Pendanaan Pendidikan; 4. Inpres No. 7/2014; 5. Permendikbud No. 12/2015 tentang PIP; 6. Persesjen No. 10/2025.'],
-      ['Memperhatikan', 'Hasil Rapat Pembagian Tugas SMP Negeri 1 Gondang.']
+      ['Menimbang', fillYear(skCfg.menimbang)],
+      ['Mengingat', fillYear(skCfg.mengingat)],
+      ['Memperhatikan', fillYear(skCfg.memperhatikan)]
     ]),
     '</table>',
     '<div class="ta-center fw-bold my-2">MEMUTUSKAN</div>',
     '<table class="kv-table kv-ultra-compact">',
     renderKeyValueRows([
-      ['Pertama', 'Menetapkan Susunan Panitia Pengelola GNOTA Mandiri, BSM dan PIP SMP Negeri 1 Gondang Tahun Pelajaran ' + profil.tahunPelajaran + ' sebagaimana terlampir.'],
-      ['Kedua', 'Panitia berfungsi sebagai pelaksana teknis program GNOTA Mandiri, BSM dan PIP SMP Negeri 1 Gondang.'],
-      ['Ketiga', 'Segala biaya yang timbul dibebankan pada anggaran yang sesuai.'],
-      ['Keempat', 'Apabila terdapat kekeliruan akan dibetulkan sebagaimana mestinya.'],
-      ['Kelima', 'Keputusan ini mulai berlaku sejak tanggal ditetapkan.']
+      ['Pertama', fillYear(skCfg.diktumPertama)],
+      ['Kedua', fillYear(skCfg.diktumKedua)],
+      ['Ketiga', fillYear(skCfg.diktumKetiga)],
+      ['Keempat', fillYear(skCfg.diktumKeempat)],
+      ['Kelima', fillYear(skCfg.diktumKelima)]
     ]),
     '</table>',
     renderTtdBlock(profil, 'Gondang, ' + (profil.tglSuratTimPip || '13 Juli 2026'), opts, true)
@@ -1043,20 +1104,14 @@ export function renderSkTimPip(profil, opts = {}) {
 
   const page2 = [
     '<div class="lamp-head"><div>Lampiran 1 : Keputusan Kepala ', esc(profil.nomenklatur), '</div><div>', esc(profil.noSuratTimPip), ' | Tanggal ', esc(profil.tglSuratTimPip), '</div></div>',
-    '<div class="doc-title-block compact"><div class="doc-title">SUSUNAN TIM PENGELOLA GNOTA MANDIRI DAN PIP</div><div class="doc-subtitle">Tahun Pelajaran ', esc(profil.tahunPelajaran), '</div></div>',
+    '<div class="doc-title-block compact"><div class="doc-title">SUSUNAN TIM PENGELOLA GNOTA MANDIRI DAN PIP</div><div class="doc-subtitle">Tahun Pelajaran ', esc(tahunPel), '</div></div>',
     '<table class="grid-table">',
     '  <thead><tr><th style="width:8%;">No</th><th style="width:36%;">Nama</th><th style="width:26%;">Jabatan Dinas</th><th style="width:30%;">Jabatan dalam Kepanitiaan</th></tr></thead>',
     '  <tbody>', timRows, '</tbody>',
     '</table>',
     '<div class="section-heading mt-3">TUGAS TIM PENGELOLA PIP SATUAN PENDIDIKAN</div>',
     '<ol class="tugas-list">',
-    '  <li>Memberikan informasi kepada peserta didik/orang tua/wali terkait kelengkapan persyaratan dan prosedur pengusulan penerima PIP.</li>',
-    '  <li>Menilai dan mengidentifikasi Peserta Didik layak penerima PIP sesuai persyaratan.</li>',
-    '  <li>Melakukan sosialisasi dan pemantauan pelaksanaan PIP pada satuan pendidikan.</li>',
-    '  <li>Membantu kelancaran proses aktivasi rekening PIP Peserta Didik penerima.</li>',
-    '  <li>Memastikan dana PIP diterima oleh penerima sesuai besaran dana.</li>',
-    '  <li>Menyampaikan informasi SK Pemberian, SK Nominasi, dan KIP Digital kepada peserta didik/wali.</li>',
-    '  <li>Melakukan pemantauan rutin dan konfirmasi aktivasi/pencairan melalui aplikasi SIPINTAR.</li>',
+    tugasListHtml,
     '</ol>',
     renderTtdBlock(profil, 'Gondang, ' + (profil.tglSuratTimPip || '13 Juli 2026'), opts, true)
   ].join('');
@@ -1096,6 +1151,11 @@ export function renderInstrumenMonev(profil, totalSiswa, opts = {}) {
       return '<tr><td class="ta-center">' + no + '</td><td>' + esc(q) + '</td><td class="ta-center fw-bold">' + ya + '</td><td class="ta-center fw-bold">' + tdk + '</td><td>' + esc(note) + '</td></tr>';
     })
     .join('');
+
+  const waliSignGapHtml =
+    berkas && berkas.ttdWali
+      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
+      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     '<div class="doc-title-block compact">',
@@ -1149,7 +1209,7 @@ export function renderDocumentPreviewHtml({
         .map((s) => renderFormDanaPlusBerkas(s, penggunaanMap.get(s.id), berkasMap.get(s.id), profil, options))
         .join('');
     case 'form_dana_saja':
-      return students.map((s) => renderFormPenggunaanDana(s, penggunaanMap.get(s.id), profil, options)).join('');
+      return students.map((s) => renderFormPenggunaanDana(s, penggunaanMap.get(s.id), profil, options, berkasMap.get(s.id))).join('');
     case 'foto_laporan_saja':
       return students.map((s) => renderFotoLaporan(s, berkasMap.get(s.id), options)).join('');
     case 'berkas_pendukung_saja':
@@ -1163,7 +1223,7 @@ export function renderDocumentPreviewHtml({
     case 'rekap_nota':
       return renderRekapNotaKolektif(students, penggunaanMap, profil, options);
     case 'surat_pernyataan':
-      return students.map((s) => renderSuratPernyataan(s, penggunaanMap.get(s.id), profil, options)).join('');
+      return students.map((s) => renderSuratPernyataan(s, penggunaanMap.get(s.id), profil, options, berkasMap.get(s.id))).join('');
     case 'alih_wali':
       return waliItem ? renderSuratAlihWali(waliItem, profil, options) : '<div class="p-4">Pilih data Alih Wali terlebih dahulu.</div>';
     case 'cover_label':

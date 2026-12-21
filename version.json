@@ -1,5 +1,5 @@
 {
-  "version": "1.7.0",
-  "releasedAt": "2026-12-17",
-  "notes": "Footer standar di semua dokumen cetak (Print, PDF, Word DOCX, Excel): rata kiri nama aplikasi + tahun dinamis, rata kanan hari/tanggal/tahun/waktu cetak atau unduh."
+  "version": "1.8.0",
+  "releasedAt": "2026-12-21",
+  "notes": "Dasbor statistik & agenda bingkai merah terbuka bagi siswa/umum, TTD Wali digital melekat di pembukuan, editor presisi foto Tim PIP, SK Tim PIP editabel, upload logo Kab/Sekolah & stempel/TTD KS, edit WA Tim PIP terhubung ke gelembung WA, serta syarat foto fokus/presisi/tidak miring."
 }

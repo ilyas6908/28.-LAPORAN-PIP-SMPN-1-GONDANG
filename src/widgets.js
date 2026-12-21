@@ -1,3 +1,5 @@
+import { getTeamWaContacts } from './db.js';
+import { formatIndonesianWaNumber } from './exporters.js';
 import { esc } from './templates.js';
 
 export const WHATSAPP_CTA_DISPLAY = '08315882350';
@@ -621,17 +623,19 @@ export function renderPartnerLogoSlider(containerEl, profil = {}) {
   if (!containerEl) return;
   const schoolName = profil.nomenklatur || 'SMPN 1 GONDANG';
   const bankName = profil.namaBankUker || 'BRI UNIT GONDANG';
+  const logoSmpSrc = profil.logoSekolahDataUrl || './assets/img/logo-smpn1.png';
+  const logoKabSrc = profil.logoKabDataUrl || './assets/img/logo-mojokerto.png';
 
   const partners = [
     {
       name: schoolName,
       role: 'Satuan Pendidikan Pelaksana',
-      visual: '<img src="./assets/img/logo-smpn1.png" alt="Logo SMPN 1 Gondang">'
+      visual: '<img src="' + logoSmpSrc + '" alt="Logo Sekolah">'
     },
     {
       name: 'Pemkab Mojokerto',
       role: 'Dinas Pendidikan Daerah',
-      visual: '<img src="./assets/img/logo-mojokerto.png" alt="Logo Pemkab Mojokerto">'
+      visual: '<img src="' + logoKabSrc + '" alt="Logo Pemerintah Daerah">'
     },
     {
       name: bankName,
@@ -686,12 +690,13 @@ export function renderPartnerLogoSlider(containerEl, profil = {}) {
 
 /**
  * Mounts the Floating WhatsApp CTA button at bottom-right with toggleable interactive greeting bubble.
- * Uses mandatory WA number: 08315882350 (https://wa.me/628315882350).
+ * Connects dynamically to Tim PIP WhatsApp contacts configured in Identitas Sekolah (with selectable recipient).
  */
 export function initFloatingWhatsappWidget(rootEl, getProfilFn) {
   if (!rootEl) return;
 
   let isOpen = false;
+  let selectedIdx = 0;
   let customMessage = 'Halo Tim PIP SMPN 1 Gondang, saya ingin bertanya mengenai laporan / pencairan PIP.';
 
   const quickTopics = [
@@ -709,12 +714,42 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn) {
     }
   ];
 
-  const buildWaHref = (msgText) =>
-    'https://wa.me/' + WHATSAPP_CTA_INTL + '?text=' + encodeURIComponent(msgText || '');
+  const getActiveContacts = () => {
+    const profil = typeof getProfilFn === 'function' ? getProfilFn() : {};
+    const list = getTeamWaContacts(profil);
+    return list.length
+      ? list
+      : [{ id: 'wa-default', nama: 'Tim PIP Sekolah', jabatan: 'Helpdesk PIP', wa: WHATSAPP_CTA_INTL }];
+  };
+
+  const buildWaHref = (rawPhone, msgText) => {
+    const intl = formatIndonesianWaNumber(rawPhone) || WHATSAPP_CTA_INTL;
+    return 'https://wa.me/' + intl + '?text=' + encodeURIComponent(msgText || '');
+  };
+
+  const formatDisplayPhone = (raw) => {
+    const digits = formatIndonesianWaNumber(raw);
+    if (!digits) return WHATSAPP_CTA_DISPLAY;
+    return digits.startsWith('62') ? '0' + digits.slice(2) : digits;
+  };
 
   const render = () => {
     const profil = typeof getProfilFn === 'function' ? getProfilFn() : {};
     const schoolTitle = (profil && profil.nomenklatur) || 'SMPN 1 Gondang';
+    const contacts = getActiveContacts();
+    if (selectedIdx >= contacts.length) selectedIdx = 0;
+    const activeContact = contacts[selectedIdx] || contacts[0];
+    const displayNum = formatDisplayPhone(activeContact.wa);
+
+    const recipientChipsHtml = contacts
+      .map(
+        (c, idx) =>
+          '<button type="button" class="wa-recipient-chip' + (idx === selectedIdx ? ' is-selected' : '') + '" data-wa-rec="' + idx + '">' +
+          '  <strong>' + esc(c.nama) + '</strong>' +
+          '  <span>' + esc(c.jabatan || 'Tim PIP') + ' &bull; ' + esc(formatDisplayPhone(c.wa)) + '</span>' +
+          '</button>'
+      )
+      .join('');
 
     const chipsHtml = quickTopics
       .map(
@@ -734,23 +769,24 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn) {
       '      </div>',
       '      <div class="wa-bubble-title">',
       '        <strong>Helpdesk PIP ', esc(schoolTitle), '</strong>',
-      '        <span>WhatsApp Resmi: ', esc(WHATSAPP_CTA_DISPLAY), '</span>',
+      '        <span>Tujuan: ', esc(activeContact.nama), ' (', esc(displayNum), ')</span>',
       '      </div>',
       '      <button type="button" class="wa-bubble-close" id="wa-bubble-close" aria-label="Tutup gelembung WhatsApp" title="Tutup">',
       '        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
       '      </button>',
       '    </div>',
       '    <div class="wa-bubble-body">',
-      '      <div class="wa-greeting-msg">Assalamu\'alaikum / Halo! Butuh bantuan pengisian laporan dana PIP, upload foto, atau verifikasi NISN? Pilih topik atau ketik pesan Anda di bawah.</div>',
+      '      <div class="wa-greeting-msg">Assalamu\'alaikum / Halo! Pilih anggota Tim PIP tujuan di bawah, lalu pilih topik atau tulis pesan Anda:</div>',
+      '      <div class="wa-recipient-list">', recipientChipsHtml, '</div>',
       '      <div class="wa-topic-list">', chipsHtml, '</div>',
       '      <textarea class="wa-msg-input" id="wa-custom-msg" rows="2" placeholder="Tulis pertanyaan Anda...">' , esc(customMessage), '</textarea>',
-      '      <a class="wa-send-cta" id="wa-send-link" href="', esc(buildWaHref(customMessage)), '" target="_blank" rel="noopener noreferrer">',
+      '      <a class="wa-send-cta" id="wa-send-link" href="', esc(buildWaHref(activeContact.wa, customMessage)), '" target="_blank" rel="noopener noreferrer">',
       '        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2z"/></svg>',
-      '        <span>Chat WhatsApp (', esc(WHATSAPP_CTA_DISPLAY), ')</span>',
+      '        <span>Chat ', esc(activeContact.nama), ' (', esc(displayNum), ')</span>',
       '      </a>',
       '    </div>',
       '  </div>',
-      '  <button type="button" class="wa-float-btn', isOpen ? ' is-active' : '', '" id="wa-float-toggle" aria-expanded="', isOpen ? 'true' : 'false', '" aria-controls="wa-float-bubble" title="Hubungi Admin PIP via WhatsApp (', esc(WHATSAPP_CTA_DISPLAY), ')">',
+      '  <button type="button" class="wa-float-btn', isOpen ? ' is-active' : '', '" id="wa-float-toggle" aria-expanded="', isOpen ? 'true' : 'false', '" aria-controls="wa-float-bubble" title="Hubungi Tim PIP via WhatsApp">',
       '    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.79 14.11c-.24.68-1.42 1.3-1.95 1.38-.52.08-1.18.11-1.91-.12-.44-.14-1-.33-1.72-.64-3.02-1.31-4.99-4.37-5.14-4.57-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.05-2.52.27-.3.6-.38.8-.38h.58c.19 0 .44-.07.69.53.26.62.87 2.13.95 2.28.08.15.13.33.02.53-.1.2-.15.33-.3.5-.15.17-.32.38-.45.51-.15.15-.31.31-.13.61.18.3.79 1.3 1.7 2.11 1.17 1.04 2.15 1.36 2.45 1.51.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.41-.25.68-.15.28.1 1.77.83 2.07.98.3.15.5.22.58.35.08.13.08.74-.16 1.42z"/></svg>',
       '    <span class="wa-float-ping" aria-hidden="true"></span>',
       '  </button>',
@@ -780,10 +816,17 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn) {
       });
     }
 
+    rootEl.querySelectorAll('[data-wa-rec]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedIdx = Number(btn.dataset.waRec) || 0;
+        render();
+      });
+    });
+
     if (msgInput && sendLink) {
       msgInput.addEventListener('input', (e) => {
         customMessage = e.target.value;
-        sendLink.href = buildWaHref(customMessage);
+        sendLink.href = buildWaHref(activeContact.wa, customMessage);
       });
     }
 
@@ -793,7 +836,7 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn) {
         if (!topic) return;
         customMessage = topic.msg;
         if (msgInput) msgInput.value = customMessage;
-        if (sendLink) sendLink.href = buildWaHref(customMessage);
+        if (sendLink) sendLink.href = buildWaHref(activeContact.wa, customMessage);
       });
     });
   };

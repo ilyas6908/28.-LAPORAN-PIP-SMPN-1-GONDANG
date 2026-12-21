@@ -256,3 +256,91 @@ export function rotateDataUrl(dataUrl, degrees = 90) {
     img.src = dataUrl;
   });
 }
+
+/**
+ * Compresses brand/stamp assets while preserving PNG transparency for stamps & school/district logos.
+ */
+export function compressBrandAssetFile(file, maxDim = 640) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        const isPng = /png/i.test(file.type || '') || /\.png$/i.test(file.name || '');
+        if (!isPng) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.9));
+      };
+      img.onerror = () => reject(new Error('File gambar logo/stempel tidak dapat dibaca.'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Applies crop percentages (left/top/right/bottom 0..0.4), rotation (0/90/180/270),
+ * and brightness/contrast enhancement for precision Tim PIP photo correction.
+ */
+export function adjustPhotoPrecision(
+  dataUrl,
+  { cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0, rotateDeg = 0, brightness = 100, contrast = 100, maxDim = 1400 } = {}
+) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const srcW = img.naturalWidth || img.width;
+      const srcH = img.naturalHeight || img.height;
+
+      const sx = Math.round(srcW * Math.max(0, Math.min(0.45, cropLeft)));
+      const sy = Math.round(srcH * Math.max(0, Math.min(0.45, cropTop)));
+      const rx = Math.round(srcW * Math.max(0, Math.min(0.45, cropRight)));
+      const by = Math.round(srcH * Math.max(0, Math.min(0.45, cropBottom)));
+      const cw = Math.max(40, srcW - sx - rx);
+      const ch = Math.max(40, srcH - sy - by);
+
+      const normDeg = ((rotateDeg % 360) + 360) % 360;
+      const swap = normDeg === 90 || normDeg === 270;
+      let outW = swap ? ch : cw;
+      let outH = swap ? cw : ch;
+      if (outW > maxDim || outH > maxDim) {
+        const ratio = Math.min(maxDim / outW, maxDim / outH);
+        outW = Math.round(outW * ratio);
+        outH = Math.round(outH * ratio);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.filter = 'brightness(' + brightness + '%) contrast(' + contrast + '%)';
+      ctx.translate(outW / 2, outH / 2);
+      ctx.rotate((normDeg * Math.PI) / 180);
+      const drawW = swap ? outH : outW;
+      const drawH = swap ? outW : outH;
+      ctx.drawImage(img, sx, sy, cw, ch, -drawW / 2, -drawH / 2, drawW, drawH);
+
+      const keepPng = typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png');
+      resolve(keepPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.88));
+    };
+    img.onerror = () => reject(new Error('Gagal memproses penyesuaian foto.'));
+    img.src = dataUrl;
+  });
+}

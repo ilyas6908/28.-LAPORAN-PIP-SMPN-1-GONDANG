@@ -6,9 +6,19 @@
 
 const SHEET_NAME = 'LaporanSiswa';
 const AGENDA_SHEET_NAME = 'AgendaPIP';
+const PUBLIC_SHEET_NAME = 'PengaturanPublik';
 const DRIVE_ROOT_FOLDER = 'SIM-PIP-SMPN1-Lampiran';
 const DEFAULT_TOKEN = 'PIP-SMPN1-2026';
 const DEFAULT_ADMIN_PIN = 'PIP2026';
+
+// Index-based column mapping (0-based) untuk sheet PengaturanPublik
+const PUB_COL = {
+  KEY: 0,           // A
+  VAL_JSON: 1,      // B
+  FILE_IDS_JSON: 2, // C
+  UPDATED_AT: 3     // D
+};
+const PUB_HEADERS = ['Kunci Pengaturan', 'JSON Konfigurasi', 'JSON ID File Aset Drive', 'Terakhir Diperbarui'];
 
 // Index-based column mapping (0-based) untuk sheet AgendaPIP
 const AGENDA_COL = {
@@ -74,7 +84,8 @@ const FILE_SLOTS = [
   'ktpBapak',
   'ktpIbu',
   'kartuKeluarga',
-  'aktaLahir'
+  'aktaLahir',
+  'ttdWali'
 ];
 
 function getConfiguredToken() {
@@ -108,6 +119,27 @@ function setupSheetIfNeeded() {
   return sheet;
 }
 
+function setupPublicSheetIfNeeded() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(PUBLIC_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(PUBLIC_SHEET_NAME);
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setValues([PUB_HEADERS]);
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  const lastCol = sheet.getLastColumn();
+  if (lastCol === 0) {
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setValues([PUB_HEADERS]);
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setFontWeight('bold');
+  } else if (lastCol < PUB_HEADERS.length) {
+    const missing = PUB_HEADERS.slice(lastCol);
+    sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]);
+  }
+  return sheet;
+}
+
 function setupAgendaSheetIfNeeded() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(AGENDA_SHEET_NAME);
@@ -129,6 +161,27 @@ function setupAgendaSheetIfNeeded() {
   return sheet;
 }
 
+function setupPublicSheetIfNeeded() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(PUBLIC_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(PUBLIC_SHEET_NAME);
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setValues([PUB_HEADERS]);
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  const lastCol = sheet.getLastColumn();
+  if (lastCol === 0) {
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setValues([PUB_HEADERS]);
+    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setFontWeight('bold');
+  } else if (lastCol < PUB_HEADERS.length) {
+    const missing = PUB_HEADERS.slice(lastCol);
+    sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]);
+  }
+  return sheet;
+}
+
 function getOrCreateFolder(parent, name) {
   const it = parent.getFoldersByName(name);
   if (it.hasNext()) return it.next();
@@ -144,10 +197,12 @@ function saveBase64ImageToDrive(folder, fileNameBase, dataUrl) {
   const bytes = Utilities.base64Decode(parts[1]);
   const blob = Utilities.newBlob(bytes, mime, fileNameBase + '.' + ext);
 
-  const existing = folder.getFilesByName(fileNameBase + '.' + ext);
-  while (existing.hasNext()) {
-    existing.next().setTrashed(true);
-  }
+  ['png', 'jpg'].forEach(function (eExt) {
+    var existing = folder.getFilesByName(fileNameBase + '.' + eExt);
+    while (existing.hasNext()) {
+      existing.next().setTrashed(true);
+    }
+  });
   const file = folder.createFile(blob);
   return file.getId();
 }
@@ -200,6 +255,21 @@ function doGet(e) {
       };
     }).filter(function (a) { return a.id && a.judul; });
     return jsonOut({ ok: true, items: agendas });
+  }
+
+  if (action === 'publicMeta') {
+    const pSheet = setupPublicSheetIfNeeded();
+    const pLast = pSheet.getLastRow();
+    if (pLast < 2) return jsonOut({ ok: true, publicProfil: null });
+    const pRows = pSheet.getRange(2, 1, pLast - 1, PUB_HEADERS.length).getValues();
+    const row = pRows.find(function (r) { return String(r[PUB_COL.KEY]) === 'PUBLIC_PROFIL'; });
+    if (!row) return jsonOut({ ok: true, publicProfil: null });
+    const cfg = row[PUB_COL.VAL_JSON] ? JSON.parse(String(row[PUB_COL.VAL_JSON])) : {};
+    const fIds = row[PUB_COL.FILE_IDS_JSON] ? JSON.parse(String(row[PUB_COL.FILE_IDS_JSON])) : {};
+    if (fIds.logoKabDataUrl) cfg.logoKabDataUrl = readDriveFileAsDataUrl(fIds.logoKabDataUrl);
+    if (fIds.logoSekolahDataUrl) cfg.logoSekolahDataUrl = readDriveFileAsDataUrl(fIds.logoSekolahDataUrl);
+    if (fIds.stempelTtdDataUrl) cfg.stempelTtdDataUrl = readDriveFileAsDataUrl(fIds.stempelTtdDataUrl);
+    return jsonOut({ ok: true, publicProfil: cfg, updatedAt: String(row[PUB_COL.UPDATED_AT] || '') });
   }
 
   const sheet = setupSheetIfNeeded();
@@ -345,6 +415,45 @@ function doPost(e) {
         }
       }
       return jsonOut({ ok: true, message: 'Agenda PIP dihapus dari Cloud Sekolah.', id: targetId });
+    }
+
+    if (body.action === 'savePublicProfil' && body.publicProfil) {
+      const pSheet = setupPublicSheetIfNeeded();
+      const incoming = body.publicProfil;
+      const rootFolder = getOrCreateFolder(DriveApp.getRootFolder(), DRIVE_ROOT_FOLDER);
+      const assetFolder = getOrCreateFolder(rootFolder, 'AsetSekolahPublik');
+
+      const assetFileIds = {};
+      ['logoKabDataUrl', 'logoSekolahDataUrl', 'stempelTtdDataUrl'].forEach(function (k) {
+        if (incoming[k] && String(incoming[k]).indexOf('base64,') !== -1) {
+          assetFileIds[k] = saveBase64ImageToDrive(assetFolder, k, incoming[k]);
+        }
+      });
+
+      const cleanCfg = Object.assign({}, incoming, {
+        logoKabDataUrl: '',
+        logoSekolahDataUrl: '',
+        stempelTtdDataUrl: ''
+      });
+      const nowPubIso = new Date().toISOString();
+      const pubRow = ['PUBLIC_PROFIL', JSON.stringify(cleanCfg), JSON.stringify(assetFileIds), nowPubIso];
+      const pLast = pSheet.getLastRow();
+      var foundPubRow = -1;
+      if (pLast > 1) {
+        var pubRows = pSheet.getRange(2, 1, pLast - 1, 1).getValues();
+        for (var pIdx = 0; pIdx < pubRows.length; pIdx++) {
+          if (String(pubRows[pIdx][0]) === 'PUBLIC_PROFIL') {
+            foundPubRow = pIdx + 2;
+            break;
+          }
+        }
+      }
+      if (foundPubRow > 0) {
+        pSheet.getRange(foundPubRow, 1, 1, PUB_HEADERS.length).setValues([pubRow]);
+      } else {
+        pSheet.appendRow(pubRow);
+      }
+      return jsonOut({ ok: true, message: 'Pengaturan publik tersimpan ke Cloud Sekolah.', updatedAt: nowPubIso });
     }
 
     if (body.action !== 'submitReport' || !body.payload || !body.payload.student) {

@@ -1,6 +1,27 @@
 // Auto-generated seed data extracted from #2026 05MEI 30-00-APLIKASI LAPORAN PIP.xlsb
 export const DEFAULT_ADMIN_PIN = 'PIP2026';
 
+export const DEFAULT_SK_TIM_CONFIG = {
+  tentang: 'Tentang Penetapan TIM Pengelola Program GNOTA Mandiri dan PIP',
+  menimbang: 'Bahwa dalam rangka memperlancar pelaksanaan proses belajar mengajar di SMP Negeri 1 Gondang Kabupaten Mojokerto perlu menetapkan pembagian tugas guru dan TAS.',
+  mengingat: '1. UU No. 20/2003 Sisdiknas; 2. PP 47/2008 Wajib Belajar; 3. PP 48/2008 Pendanaan Pendidikan; 4. Inpres No. 7/2014; 5. Permendikbud No. 12/2015 tentang PIP; 6. Persesjen No. 10/2025.',
+  memperhatikan: 'Hasil Rapat Pembagian Tugas SMP Negeri 1 Gondang.',
+  diktumPertama: 'Menetapkan Susunan Panitia Pengelola GNOTA Mandiri, BSM dan PIP SMP Negeri 1 Gondang Tahun Pelajaran {TAHUN} sebagaimana terlampir.',
+  diktumKedua: 'Panitia berfungsi sebagai pelaksana teknis program GNOTA Mandiri, BSM dan PIP SMP Negeri 1 Gondang.',
+  diktumKetiga: 'Segala biaya yang timbul dibebankan pada anggaran yang sesuai.',
+  diktumKeempat: 'Apabila terdapat kekeliruan akan dibetulkan sebagaimana mestinya.',
+  diktumKelima: 'Keputusan ini mulai berlaku sejak tanggal ditetapkan.',
+  tugasTim: [
+    'Memberikan informasi kepada peserta didik/orang tua/wali terkait kelengkapan persyaratan dan prosedur pengusulan penerima PIP.',
+    'Menilai dan mengidentifikasi Peserta Didik layak penerima PIP sesuai persyaratan.',
+    'Melakukan sosialisasi dan pemantauan pelaksanaan PIP pada satuan pendidikan.',
+    'Membantu kelancaran proses aktivasi rekening PIP Peserta Didik penerima.',
+    'Memastikan dana PIP diterima oleh penerima sesuai besaran dana.',
+    'Menyampaikan informasi SK Pemberian, SK Nominasi, dan KIP Digital kepada peserta didik/wali.',
+    'Melakukan pemantauan rutin dan konfirmasi aktivasi/pencairan melalui aplikasi SIPINTAR.'
+  ]
+};
+
 export const DEFAULT_PROFIL_SEKOLAH = {
   id: 'default',
   namaSekolah: 'SMP NEGERI 1 GONDANG',
@@ -35,14 +56,23 @@ export const DEFAULT_PROFIL_SEKOLAH = {
   noSuratTimPip: 'Nomor : 800/119/416-101.47/2026',
   tglSuratTimPip: '13 Juli 2026',
   namaBankUker: 'BRI UNIT GONDANG',
-  petugasPenyerahan: 'Bapak Ilyas, S.Pd. / Bu Auliya / Bu Rika Drastistiyantika',
+  petugasPenyerahan: 'Bapak Ilyas, S.Pd. / Bu Auliya / Bu Rika Dratistriyantika',
   waPetugasIlyas: '628315882350',
   waPetugasAuliya: '6285748232833',
   waPetugasRika: '6282232531986',
   gasWebhookUrl: 'https://script.google.com/macros/s/AKfycbxppRDqUmiMajeCWVAi0JUcnnZls2DvFBTKKzO9KGJYfd3U-KPNo1XeDFBJnmjNht-vug/exec',
   gasToken: 'PIP-SMPN1-2026',
   operatorPin: DEFAULT_ADMIN_PIN,
-  catatanTambahan: 'Laporan dibuat rangkap 2. Dikumpulkan di Bu Auliya, Bu Rika Dratistriyantika, atau Pak Ilyas.',
+  logoKabDataUrl: '',
+  logoSekolahDataUrl: '',
+  stempelTtdDataUrl: '',
+  waTimList: [
+    { id: 'wa-ilyas', nama: 'Pak Ilyas', jabatan: 'Ketua Tim PIP', wa: '628315882350' },
+    { id: 'wa-auliya', nama: 'Bu Auliya', jabatan: 'Bendahara PIP', wa: '6285748232833' },
+    { id: 'wa-rika', nama: 'Bu Rika', jabatan: 'Anggota Tim PIP', wa: '6282232531986' }
+  ],
+  skTimConfig: { ...DEFAULT_SK_TIM_CONFIG },
+  catatanTambahan: 'Laporan dibuat rangkap 2. Dikumpulkan di Bu Auliya, Bu Rika Drastistiyantika, atau Pak Ilyas.',
   stempelAktifDefault: true,
   timPengelola: [
     { no: 1, nama: 'Drs. SUTRISNO SLAMET, M.Pd.', jabatanDinas: 'Kepala Sekolah', jabatanTim: 'Penanggung Jawab' },

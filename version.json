@@ -1,5 +1,5 @@
 {
-  "version": "1.8.1",
+  "version": "1.8.2",
   "releasedAt": "2026-12-21",
-  "notes": "Perbaikan pratinjau dokumen blank pada Pusat Cetak (menghapus deklarasi waliSignGapHtml berlebih di templates.js + penangan error pratinjau)."
+  "notes": "Fitur Backup & Restore database lengkap dengan pilihan format JSON (.json) dan arsip terkompresi ZIP (.zip) pada menu Sync & Pengaturan."
 }

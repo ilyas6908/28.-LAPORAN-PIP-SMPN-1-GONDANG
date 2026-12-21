@@ -783,7 +783,7 @@ export async function logDocumentExport(jenis, siswaId, kertas, orientasi) {
 export function buildFullBackupJson() {
   return {
     app: 'SIM-PIP-SMPN1-GONDANG',
-    version: '1.0.0',
+    version: '1.8.2',
     exportedAt: new Date().toISOString(),
     profil: memCache.profil,
     penerima: memCache.penerima,
@@ -833,7 +833,11 @@ export async function importBackupJson(payload, mode = 'merge') {
   }
 
   if (mode === 'replace') {
-    if (payload.profil) await saveProfil(payload.profil);
+    if (payload.profil) {
+      const mergedProfil = { ...DEFAULT_PROFIL_SEKOLAH, ...payload.profil };
+      await txPut(STORES.PROFIL, mergedProfil);
+      memCache.profil = mergedProfil;
+    }
     if (Array.isArray(payload.penerima)) await replacePenerimaBulk(payload.penerima);
     if (Array.isArray(payload.nominasi)) await replaceNominasiBulk(payload.nominasi);
     if (Array.isArray(payload.penggunaan)) {
@@ -863,6 +867,24 @@ export async function importBackupJson(payload, mode = 'merge') {
       const exists = memCache.penerima.find((x) => x.id === s.id || (x.nisn && x.nisn === s.nisn));
       if (!exists) {
         await saveStudent(s);
+        updated++;
+      }
+    }
+  }
+  if (Array.isArray(payload.nominasi)) {
+    for (const n of payload.nominasi) {
+      const exists = memCache.nominasi.find((x) => x.id === n.id || (x.nisn && x.nisn === n.nisn));
+      if (!exists) {
+        await saveNominasi(n);
+        updated++;
+      }
+    }
+  }
+  if (Array.isArray(payload.wali)) {
+    for (const w of payload.wali) {
+      const exists = memCache.waliList.find((x) => x.id === w.id || (w.kodeSurat && x.kodeSurat === w.kodeSurat));
+      if (!exists) {
+        await saveWali(w);
         updated++;
       }
     }

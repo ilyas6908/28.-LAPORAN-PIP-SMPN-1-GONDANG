@@ -31,6 +31,184 @@ export function downloadJsonFile(obj, filename) {
   triggerDownloadBlob(blob, filename);
 }
 
+const BACKUP_BRAND_ASSET_KEYS = ['logoKabDataUrl', 'logoSekolahDataUrl', 'stempelTtdDataUrl'];
+const BACKUP_BERKAS_MEDIA_KEYS = [
+  'fotoPegangUang',
+  'fotoStruk',
+  'fotoNota',
+  'fotoBarang',
+  'ktpBapak',
+  'ktpIbu',
+  'kartuKeluarga',
+  'aktaLahir',
+  'ttdWali'
+];
+
+function parseDataUrlBase64(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const m = dataUrl.match(/^data:([^;]+);base64,([\s\S]+)$/);
+  if (!m) return null;
+  const mime = m[1].toLowerCase();
+  const ext = mime.includes('png') ? 'png' : 'jpg';
+  return { mime, ext, base64: m[2] };
+}
+
+/**
+ * Packages full SIM-PIP backup into a compressed ZIP containing backup-sim-pip.json,
+ * human-readable README-BACKUP.txt, and structured media/ folders for inspection.
+ */
+export async function exportBackupZipFile(backupObj, filename = 'Backup-SIM-PIP.zip') {
+  if (!window.JSZip) throw new Error('Library JSZip belum tersedia.');
+  const zip = new window.JSZip();
+  const manifest = JSON.parse(JSON.stringify(backupObj || {}));
+  let mediaCount = 0;
+
+  if (manifest.profil) {
+    for (const key of BACKUP_BRAND_ASSET_KEYS) {
+      const parsed = parseDataUrlBase64(manifest.profil[key]);
+      if (parsed) {
+        const relPath = `media/branding/${key}.${parsed.ext}`;
+        zip.file(relPath, parsed.base64, { base64: true });
+        manifest.profil[key] = `media://${relPath}`;
+        mediaCount++;
+      }
+    }
+  }
+
+  const stuMap = new Map((manifest.penerima || []).map((s) => [s.id, s]));
+  if (Array.isArray(manifest.berkas)) {
+    for (const b of manifest.berkas) {
+      const stu = stuMap.get(b.siswaId) || {};
+      const noStr = String(stu.noUrut || '00').padStart(2, '0');
+      const safeStu = String(stu.namaPd || b.siswaId || 'Siswa')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40);
+      const folder = `media/siswa/${noStr}_${safeStu}`;
+      for (const slot of BACKUP_BERKAS_MEDIA_KEYS) {
+        const parsed = parseDataUrlBase64(b[slot]);
+        if (parsed) {
+          const relPath = `${folder}/${slot}.${parsed.ext}`;
+          zip.file(relPath, parsed.base64, { base64: true });
+          b[slot] = `media://${relPath}`;
+          mediaCount++;
+        }
+      }
+    }
+  }
+
+  manifest.archiveFormat = 'SIM-PIP-ZIP-V1';
+  zip.file('backup-sim-pip.json', JSON.stringify(manifest, null, 2));
+  zip.file(
+    'README-BACKUP.txt',
+    [
+      'ARSIP BACKUP DATABASE SIM-PIP SMPN 1 GONDANG',
+      '===========================================',
+      `Tanggal Ekspor : ${manifest.exportedAt || new Date().toISOString()}`,
+      `Versi Data     : ${manifest.version || '1.8.2'}`,
+      `Penerima PIP   : ${(manifest.penerima || []).length} siswa`,
+      `SK Nominasi    : ${(manifest.nominasi || []).length} siswa`,
+      `Berkas / Foto  : ${(manifest.berkas || []).length} entri (${mediaCount} file gambar di folder media/)`,
+      `Data Alih Wali : ${(manifest.wali || []).length} surat`,
+      `Agenda PIP     : ${(manifest.agenda || []).length} agenda`,
+      '',
+      'Cara Restore:',
+      '1. Buka menu Lainnya -> Impor XLSB, Backup JSON/ZIP & Sync (atau tab Pengaturan).',
+      '2. Pilih mode Pulihkan Penuh (Replace) atau Gabung Cerdas (Smart Merge).',
+      '3. Klik Pilih File Restore (.json / .zip) lalu pilih file .zip ini.'
+    ].join('\r\n')
+  );
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 }
+  });
+  triggerDownloadBlob(blob, filename);
+  return { filename, mediaCount, sizeBytes: blob.size };
+}
+
+async function resolveMediaRefInZip(zip, val) {
+  if (typeof val !== 'string' || !val.startsWith('media://')) return val;
+  const relPath = val.slice('media://'.length);
+  const entry = zip.file(relPath);
+  if (!entry) return '';
+  const b64 = await entry.async('base64');
+  const mime = relPath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+  return `data:${mime};base64,${b64}`;
+}
+
+/**
+ * Reads either a .json backup file or a .zip backup archive and reconstructs
+ * the full payload object with embedded media data URLs ready for importBackupJson().
+ */
+export async function readBackupArchiveFile(file) {
+  if (!file) throw new Error('Tidak ada file backup yang dipilih.');
+  const nameLower = String(file.name || '').toLowerCase();
+  const isZipByExt = nameLower.endsWith('.zip') || file.type === 'application/zip' || file.type === 'application/x-zip-compressed';
+
+  let isZip = isZipByExt;
+  if (!isZip && !nameLower.endsWith('.json')) {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    isZip = head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b;
+  }
+
+  if (!isZip) {
+    let parsed;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch {
+      throw new Error('File JSON backup tidak valid atau rusak.');
+    }
+    return parsed;
+  }
+
+  if (!window.JSZip) throw new Error('Library JSZip belum tersedia untuk membaca file .zip.');
+  const zip = await window.JSZip.loadAsync(file);
+
+  let jsonEntry = zip.file('backup-sim-pip.json') || zip.file('backup-data.json');
+  let payload = null;
+
+  if (jsonEntry) {
+    payload = JSON.parse(await jsonEntry.async('string'));
+  } else {
+    const jsonCandidates = Object.values(zip.files).filter((f) => !f.dir && f.name.toLowerCase().endsWith('.json'));
+    for (const cand of jsonCandidates) {
+      try {
+        const obj = JSON.parse(await cand.async('string'));
+        if (obj && obj.app === 'SIM-PIP-SMPN1-GONDANG') {
+          payload = obj;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  if (!payload || payload.app !== 'SIM-PIP-SMPN1-GONDANG') {
+    throw new Error('Arsip ZIP tidak berisi file backup SIM-PIP SMPN 1 Gondang yang valid.');
+  }
+
+  if (payload.profil) {
+    for (const key of BACKUP_BRAND_ASSET_KEYS) {
+      if (typeof payload.profil[key] === 'string' && payload.profil[key].startsWith('media://')) {
+        payload.profil[key] = await resolveMediaRefInZip(zip, payload.profil[key]);
+      }
+    }
+  }
+
+  if (Array.isArray(payload.berkas)) {
+    for (const b of payload.berkas) {
+      for (const slot of BACKUP_BERKAS_MEDIA_KEYS) {
+        if (typeof b[slot] === 'string' && b[slot].startsWith('media://')) {
+          b[slot] = await resolveMediaRefInZip(zip, b[slot]);
+        }
+      }
+    }
+  }
+
+  return payload;
+}
+
 export function triggerBrowserPrint(paper = 'A4', orientation = 'portrait') {
   refreshSheetFootersInRoot(document);
   const dims = getPageDimensions(paper, orientation);

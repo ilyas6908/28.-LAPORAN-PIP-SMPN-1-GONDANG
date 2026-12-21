@@ -49,10 +49,12 @@ import {
   buildStudentPortalUrl,
   downloadJsonFile,
   downloadStudentReportPdf,
+  exportBackupZipFile,
   exportBatchPdfZip,
   exportToDocxNative,
   exportToExcelXlsx,
   exportToPdfDirect,
+  readBackupArchiveFile,
   sendNotificationPdfToParent,
   sendStudentPackageToSchoolWa,
   triggerBrowserPrint
@@ -83,7 +85,7 @@ import {
   renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.8.2';
 
 const state = {
   activeTab: 'dashboard',
@@ -2655,8 +2657,66 @@ function renderDokumenTimView() {
 // TAB: IMPOR XLSB, EKSPOR & MULTI-DEVICE SYNC
 // =========================================================================
 
+async function handleDownloadBackupFile(format = 'zip', triggerBtn = null) {
+  const payload = buildFullBackupJson();
+  const dateTag = new Date().toISOString().slice(0, 10);
+  if (format === 'json') {
+    downloadJsonFile(payload, `Backup-SIM-PIP-${dateTag}.json`);
+    showToast('Backup JSON lengkap berhasil diunduh.');
+    return;
+  }
+  const origText = triggerBtn ? triggerBtn.textContent : '';
+  try {
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = 'Membuat ZIP...';
+    }
+    const res = await exportBackupZipFile(payload, `Backup-SIM-PIP-${dateTag}.zip`);
+    const sizeKb = Math.max(1, Math.round((res.sizeBytes || 0) / 1024));
+    showToast(`Backup ZIP berhasil diunduh (${sizeKb} KB, ${res.mediaCount} foto/aset media).`);
+  } catch (err) {
+    showToast('Gagal membuat backup ZIP: ' + err.message, true);
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origText;
+    }
+  }
+}
+
+async function handleRestoreBackupArchive(file, mode = 'merge', onSuccess) {
+  const payload = await readBackupArchiveFile(file);
+  const isStudentPkg = payload.packageType === 'STUDENT_SYNC' && payload.student;
+  const exportTime = payload.exportedAt ? payload.exportedAt.slice(0, 19).replace('T', ' ') : '-';
+  const summaryLines = isStudentPkg
+    ? [
+        `File: ${file.name}`,
+        `Jenis: Paket 1 Siswa (${payload.student.namaPd || '-'})`,
+        `Tanggal Ekspor: ${exportTime}`
+      ]
+    : [
+        `File: ${file.name}`,
+        `Isi Backup: ${(payload.penerima || []).length} Penerima PIP, ${(payload.nominasi || []).length} Nominasi, ${(payload.berkas || []).length} Berkas/Foto, ${(payload.agenda || []).length} Agenda`,
+        `Tanggal Ekspor: ${exportTime}`,
+        `Mode Restore: ${mode === 'replace' ? 'Pulihkan Penuh (MENIMPA data lokal saat ini)' : 'Gabung Cerdas (Smart Merge)'}`
+      ];
+  if (!confirm(summaryLines.join('\n') + '\n\nLanjutkan proses Restore sekarang?')) {
+    return { cancelled: true };
+  }
+  const res = await importBackupJson(payload, mode);
+  applyBrandLogosToShell();
+  initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+  showToast(`Restore (${res.mode}) berhasil: ${res.count} entri diproses.`);
+  if (onSuccess) onSuccess(res);
+  return res;
+}
+
 function renderSyncView() {
   const prev = state.importPreview;
+  const cache = getCache();
+  const berkasFilled = Array.from(cache.berkasMap.values()).filter((b) =>
+    ['fotoPegangUang', 'fotoStruk', 'fotoNota', 'fotoBarang', 'ktpBapak', 'ktpIbu', 'kartuKeluarga', 'aktaLahir', 'ttdWali'].some((k) => Boolean(b[k]))
+  ).length;
   const previewHtml = prev
     ? [
         '<div class="alert alert-ok" style="margin-top:0.8rem;">',
@@ -2680,7 +2740,7 @@ function renderSyncView() {
     : '';
 
   mainEl.innerHTML = [
-    '<div class="page-head"><div><h1>Impor Excel (.xlsb / .xlsx), Ekspor &amp; Sinkronisasi Multi-Device</h1><p>Perbarui data langsung dari file SIPINTAR atau gabungkan foto yang diunggah dari HP ke Laptop Operator.</p></div></div>',
+    '<div class="page-head"><div><h1>Impor Excel (.xlsb / .xlsx), Backup (.json / .zip) &amp; Restore Multi-Device</h1><p>Perbarui data langsung dari file SIPINTAR, cadangkan seluruh database beserta foto ke file JSON atau ZIP, dan pulihkan antar perangkat.</p></div></div>',
     '<div class="grid-2">',
     '  <div class="card">',
     '    <div class="card-title">1. Impor Data dari File Excel (.xlsb / .xlsx / .csv)</div>',
@@ -2690,21 +2750,44 @@ function renderSyncView() {
     '  </div>',
 
     '  <div class="card">',
-    '    <div class="card-title">2. Sinkronisasi &amp; Backup Antar HP &amp; Laptop (.json)</div>',
-    '    <p style="font-size:0.86rem; color:var(--slate);">Karena aplikasi GitHub Pages berjalan offline-first di masing-masing perangkat, gunakan fitur ini untuk mengirim foto/data dari HP ke Laptop Operator.</p>',
-    '    <div class="btn-row" style="margin-bottom:0.75rem;">',
-    '      <button class="btn btn-emerald" id="btn-export-backup">Unduh Backup Lengkap (.json)</button>',
-    '      <button class="btn" id="btn-export-xlsx-sync">Unduh Rekap Excel (.xlsx)</button>',
-    '      <button class="btn" id="btn-copy-agenda-seed" title="Salin JSON agenda untuk ditanam permanen di DEFAULT_AGENDA_PIP src/seed-data.js">Salin Agenda (Static GitHub)</button>',
+    '    <div class="card-title">2. Backup &amp; Restore Database (Pilihan: .json &amp; .zip)</div>',
+    '    <div class="btn-row" style="margin-bottom:0.65rem;">',
+    '      <span class="badge badge-blue">', cache.penerima.length, ' Penerima</span>',
+    '      <span class="badge badge-ok">', cache.nominasi.length, ' Nominasi</span>',
+    '      <span class="badge badge-warn">', berkasFilled, ' Siswa Berfoto/TTD</span>',
+    '      <span class="badge badge-blue">', (cache.agendaList || []).length, ' Agenda</span>',
     '    </div>',
-    '    <div class="field" style="margin-bottom:0.6rem;">',
-    '      <label>Mode Saat Impor File Backup / Paket Siswa (.json)</label>',
-    '      <select class="input" id="sync-mode">',
-    '        <option value="merge">Gabung Cerdas (Smart Merge &mdash; disarankan saat terima paket foto dari HP)</option>',
-    '        <option value="replace">Pulihkan Penuh (Timpa seluruh database lokal)</option>',
-    '      </select>',
+    '    <div style="background:#f8fafc; border:1px solid var(--border-soft); border-radius:10px; padding:0.75rem; margin-bottom:0.85rem;">',
+    '      <strong style="font-size:0.86rem; color:var(--navy); display:block; margin-bottom:0.45rem;">A. Backup File (Unduh Cadangan Data + Foto)</strong>',
+    '      <div class="field" style="margin-bottom:0.55rem;">',
+    '        <label>Pilih Format File Backup</label>',
+    '        <select class="input" id="backup-format">',
+    '          <option value="zip">ZIP (.zip) &mdash; Arsip Terkompresi Hemat Penyimpanan (JSON + Folder Foto/TTD)</option>',
+    '          <option value="json">JSON (.json) &mdash; File Tunggal Teks Portabel Standar</option>',
+    '        </select>',
+    '      </div>',
+    '      <div class="btn-row">',
+    '        <button class="btn btn-emerald" id="btn-export-backup">Unduh File Backup</button>',
+    '        <button class="btn btn-sm" id="btn-export-backup-json">Cepat .JSON</button>',
+    '        <button class="btn btn-sm btn-blue" id="btn-export-backup-zip">Cepat .ZIP</button>',
+    '      </div>',
+    '      <div class="btn-row" style="margin-top:0.55rem;">',
+    '        <button class="btn btn-sm" id="btn-export-xlsx-sync">Unduh Rekap Excel (.xlsx)</button>',
+    '        <button class="btn btn-sm" id="btn-copy-agenda-seed" title="Salin JSON agenda untuk ditanam permanen di DEFAULT_AGENDA_PIP src/seed-data.js">Salin Agenda (Static GitHub)</button>',
+    '      </div>',
     '    </div>',
-    '    <label class="btn btn-blue" style="cursor:pointer;">Impor / Gabung File Backup (.json)<input type="file" id="inp-import-json" accept=".json" class="hidden"></label>',
+    '    <div style="background:#f8fafc; border:1px solid var(--border-soft); border-radius:10px; padding:0.75rem;">',
+    '      <strong style="font-size:0.86rem; color:var(--navy); display:block; margin-bottom:0.45rem;">B. Restore / Pulihkan dari File (.json atau .zip)</strong>',
+    '      <div class="field" style="margin-bottom:0.6rem;">',
+    '        <label>Mode Saat Restore File Backup / Paket Siswa</label>',
+    '        <select class="input" id="sync-mode">',
+    '          <option value="merge">Gabung Cerdas (Smart Merge &mdash; gabungkan foto/data dari HP atau backup tanpa menghapus data lain)</option>',
+    '          <option value="replace">Pulihkan Penuh (Replace &mdash; timpa seluruh database lokal dengan isi file backup)</option>',
+    '        </select>',
+    '      </div>',
+    '      <label class="btn btn-blue" style="cursor:pointer;">Pilih File Restore (.json / .zip)<input type="file" id="inp-import-json" accept=".json,.zip" class="hidden"></label>',
+    '      <small style="display:block; color:var(--muted); margin-top:0.4rem;">Format <code>.json</code> dan <code>.zip</code> dideteksi otomatis.</small>',
+    '    </div>',
     '  </div>',
     '</div>',
 
@@ -2755,10 +2838,15 @@ function renderSyncView() {
     });
   }
 
-  document.getElementById('btn-export-backup').addEventListener('click', () => {
-    const payload = buildFullBackupJson();
-    downloadJsonFile(payload, `Backup-SIM-PIP-${new Date().toISOString().slice(0, 10)}.json`);
-    showToast('Backup JSON lengkap berhasil diunduh.');
+  document.getElementById('btn-export-backup').addEventListener('click', (e) => {
+    const fmt = document.getElementById('backup-format')?.value || 'zip';
+    handleDownloadBackupFile(fmt, e.currentTarget);
+  });
+  document.getElementById('btn-export-backup-json').addEventListener('click', (e) => {
+    handleDownloadBackupFile('json', e.currentTarget);
+  });
+  document.getElementById('btn-export-backup-zip').addEventListener('click', (e) => {
+    handleDownloadBackupFile('zip', e.currentTarget);
   });
   document.getElementById('btn-copy-agenda-seed').addEventListener('click', async () => {
     const agendas = getAllAgendas();
@@ -2776,19 +2864,20 @@ function renderSyncView() {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
     try {
-      const payload = JSON.parse(await file.text());
       const mode = document.getElementById('sync-mode').value;
-      const res = await importBackupJson(payload, mode);
-      showToast(`Sinkronisasi selesai (${res.mode}): ${res.count} entri diproses.`);
-      renderSyncView();
+      await handleRestoreBackupArchive(file, mode, () => renderSyncView());
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      e.target.value = '';
     }
   });
 
   document.getElementById('btn-reset-seed').addEventListener('click', async () => {
-    if (confirm('Yakin reset database ke 55 siswa bawaan awal? Pastikan sudah Backup JSON jika ada foto penting.')) {
+    if (confirm('Yakin reset database ke 55 siswa bawaan awal? Pastikan sudah Backup JSON atau ZIP jika ada foto penting.')) {
       await resetAllToDefaultSeed();
+      applyBrandLogosToShell();
+      initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
       showToast('Database dikembalikan ke data awal XLSB.');
       setActiveTab('dashboard');
     }
@@ -3686,6 +3775,20 @@ function renderPengaturanView() {
     '    </div>',
 
     '    <div class="card" style="margin:0;">',
+    '      <div class="card-title">Backup &amp; Restore Database (Pilihan: .json &amp; .zip)</div>',
+    '      <p style="font-size:0.83rem; color:var(--slate); margin-top:0;">Cadangkan atau pulihkan seluruh data sekolah, biodata siswa, penggunaan dana, foto/TTD, logo, stempel &amp; agenda.</p>',
+    '      <div class="btn-row" style="margin-bottom:0.65rem;">',
+    '        <button type="button" class="btn btn-emerald btn-sm" id="btn-settings-backup-zip">Backup ZIP (.zip)</button>',
+    '        <button type="button" class="btn btn-sm" id="btn-settings-backup-json">Backup JSON (.json)</button>',
+    '        <button type="button" class="btn btn-sm" id="btn-settings-open-sync">Buka Menu Sync Lengkap</button>',
+    '      </div>',
+    '      <div class="field-grid" style="grid-template-columns:1fr auto; align-items:end; gap:0.5rem;">',
+    '        <div class="field"><label>Mode Restore (.json / .zip)</label><select class="input" id="settings-restore-mode"><option value="merge">Gabung Cerdas (Smart Merge)</option><option value="replace">Pulihkan Penuh (Timpa Lokal)</option></select></div>',
+    '        <label class="btn btn-blue btn-sm" style="cursor:pointer;">Restore File (.json / .zip)<input type="file" id="inp-settings-restore" accept=".json,.zip" class="hidden"></label>',
+    '      </div>',
+    '    </div>',
+
+    '    <div class="card" style="margin:0;">',
     '      <div class="card-title">Pasang Aplikasi Multi-Device PWA &amp; Pembaruan</div>',
     '      <ul style="font-size:0.84rem; line-height:1.58; padding-left:1.15rem; margin:0.25rem 0 0.7rem;">',
     '        <li><strong>Windows / Mac (Chrome / Edge):</strong> Klik tombol <strong>Install App</strong> di pojok kanan atas aplikasi.</li>',
@@ -3817,6 +3920,28 @@ function renderPengaturanView() {
   const checkUpdateSettingsBtn = document.getElementById('btn-check-update-settings');
   if (checkUpdateSettingsBtn) {
     checkUpdateSettingsBtn.addEventListener('click', () => checkForAppUpdate(true));
+  }
+
+  const sBkpZip = document.getElementById('btn-settings-backup-zip');
+  if (sBkpZip) sBkpZip.addEventListener('click', (e) => handleDownloadBackupFile('zip', e.currentTarget));
+  const sBkpJson = document.getElementById('btn-settings-backup-json');
+  if (sBkpJson) sBkpJson.addEventListener('click', (e) => handleDownloadBackupFile('json', e.currentTarget));
+  const sOpenSync = document.getElementById('btn-settings-open-sync');
+  if (sOpenSync) sOpenSync.addEventListener('click', () => setActiveTab('sync'));
+  const sRestoreInp = document.getElementById('inp-settings-restore');
+  if (sRestoreInp) {
+    sRestoreInp.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const mode = document.getElementById('settings-restore-mode')?.value || 'merge';
+        await handleRestoreBackupArchive(file, mode, () => renderPengaturanView());
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        e.target.value = '';
+      }
+    });
   }
 
   document.getElementById('form-profil').addEventListener('submit', async (e) => {

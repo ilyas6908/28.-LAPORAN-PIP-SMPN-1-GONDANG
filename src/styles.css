@@ -1044,7 +1044,7 @@ body:not(.portal-student-mode) #btn-operator-login {
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
   .filter-bar { grid-template-columns: 1fr; }
   .paper-stage-wrap { padding: 0.4rem; }
-  .sheet-page { zoom: 0.46; }
+  .paper-stage-wrap .sheet-page { zoom: 0.46; }
   .cal-day-btn { min-height: 36px; font-size: 0.8rem; }
   .wa-float-bubble { width: calc(100vw - 2rem); right: 0; }
 }
@@ -1978,6 +1978,17 @@ body:not(.portal-student-mode) #btn-operator-login {
   background: #065f46;
   border-color: #065f46;
   color: #ffffff;
+}
+
+/* ================= PDF CAPTURE SANDBOX (ANTI-ZOOM OVERLAP) ================= */
+.pdf-capture-sandbox .sheet-page {
+  zoom: 1 !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+.pdf-capture-sandbox .sheet-inner {
+  zoom: 1 !important;
 }
 
 /* ================= EXACT PRINT MEDIA ================= */

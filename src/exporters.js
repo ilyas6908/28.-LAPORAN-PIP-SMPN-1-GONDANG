@@ -222,6 +222,29 @@ export function triggerBrowserPrint(paper = 'A4', orientation = 'portrait') {
   setTimeout(() => window.print(), 80);
 }
 
+async function waitForCloneImagesAndFonts(rootEl) {
+  if (document.fonts && document.fonts.ready) {
+    try {
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 800))]);
+    } catch {}
+  }
+  const imgs = Array.from(rootEl.querySelectorAll('img'));
+  await Promise.all(
+    imgs.map((img) => {
+      if (img.complete && img.naturalWidth > 0) {
+        return typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve();
+      }
+      return new Promise((resolve) => {
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+        setTimeout(done, 1500);
+      });
+    })
+  );
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+}
+
 async function buildPdfFromPageNodes(pages, paper = 'A4', orientation = 'portrait', onProgress) {
   if (!window.jspdf || !window.html2canvas) {
     throw new Error('Library jsPDF / html2canvas belum siap.');
@@ -237,12 +260,16 @@ async function buildPdfFromPageNodes(pages, paper = 'A4', orientation = 'portrai
     compress: true
   });
 
+  const sandboxW = Math.max(1280, Math.ceil(dims.widthMm * 4.5) + 120);
   const sandbox = document.createElement('div');
+  sandbox.className = 'pdf-capture-sandbox';
   sandbox.style.position = 'fixed';
   sandbox.style.left = '-10000px';
   sandbox.style.top = '0';
+  sandbox.style.width = `${sandboxW}px`;
   sandbox.style.background = '#ffffff';
   sandbox.style.zIndex = '-1';
+  sandbox.style.pointerEvents = 'none';
   document.body.appendChild(sandbox);
   const footerMeta = formatPrintFooterParts(new Date());
 
@@ -253,6 +280,10 @@ async function buildPdfFromPageNodes(pages, paper = 'A4', orientation = 'portrai
       clone.style.margin = '0';
       clone.style.boxShadow = 'none';
       clone.style.transform = 'none';
+      clone.style.setProperty('zoom', '1', 'important');
+      const inner = clone.querySelector('.sheet-inner');
+      if (inner) inner.style.setProperty('zoom', '1', 'important');
+
       const fl = clone.querySelector('.sheet-footer-left');
       const fr = clone.querySelector('.sheet-footer-right');
       if (fl) fl.textContent = footerMeta.leftText;
@@ -260,8 +291,19 @@ async function buildPdfFromPageNodes(pages, paper = 'A4', orientation = 'portrai
       sandbox.innerHTML = '';
       sandbox.appendChild(clone);
 
+      await waitForCloneImagesAndFonts(clone);
+
+      const capW = Math.max(1, clone.offsetWidth || Math.round(dims.widthMm * (96 / 25.4)));
+      const capH = Math.max(1, clone.offsetHeight || Math.round(dims.heightMm * (96 / 25.4)));
+
       const canvas = await window.html2canvas(clone, {
         scale: 2,
+        width: capW,
+        height: capH,
+        windowWidth: Math.max(1280, capW + 80),
+        windowHeight: Math.max(960, capH + 80),
+        scrollX: 0,
+        scrollY: 0,
         useCORS: true,
         allowTaint: true,
         backgroundColor: '#ffffff',
@@ -295,9 +337,11 @@ export async function exportToPdfDirect({
 
 export async function renderHtmlToPdfBlob({ htmlString, paper = 'F4', orientation = 'portrait' }) {
   const holder = document.createElement('div');
+  holder.className = 'pdf-capture-sandbox';
   holder.style.position = 'fixed';
   holder.style.left = '-10000px';
   holder.style.top = '0';
+  holder.style.width = '1400px';
   holder.innerHTML = htmlString;
   document.body.appendChild(holder);
   try {

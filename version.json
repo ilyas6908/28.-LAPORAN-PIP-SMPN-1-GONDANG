@@ -1,5 +1,5 @@
 {
-  "version": "1.8.2",
+  "version": "1.8.3",
   "releasedAt": "2026-12-21",
-  "notes": "Fitur Backup & Restore database lengkap dengan pilihan format JSON (.json) dan arsip terkompresi ZIP (.zip) pada menu Sync & Pengaturan."
+  "notes": "Perbaikan total hasil unduh PDF agar teks tidak bertumpuk/bergeser pada layar HP & tablet (mengisolasi zoom preview ke .paper-stage-wrap serta menghapus CSS zoom di sandbox html2canvas)."
 }

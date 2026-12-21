@@ -203,10 +203,15 @@ function pageWrap(innerHtml, opts = {}) {
   const extraClass = opts.pageClass ? ' ' + opts.pageClass : '';
   const footerMeta = formatPrintFooterParts(new Date());
 
+  const innerStyleAttr =
+    Math.abs(scaleRatio - 1) > 0.001
+      ? ' style="transform:scale(' + scaleRatio + ');transform-origin:top left;width:' + (100 / scaleRatio).toFixed(3) + '%;"'
+      : '';
+
   return [
     '<section class="sheet-page', extraClass, '" data-paper="', esc(paper), '" data-orient="', esc(orientation), '" ',
     'style="width:', dims.widthMm, 'mm; min-height:', dims.heightMm, 'mm; --print-scale:', scaleRatio, ';">',
-    '<div class="sheet-inner" style="zoom:', scaleRatio, ';">',
+    '<div class="sheet-inner"', innerStyleAttr, '>',
     innerHtml,
     '</div>',
     '<footer class="sheet-footer">',

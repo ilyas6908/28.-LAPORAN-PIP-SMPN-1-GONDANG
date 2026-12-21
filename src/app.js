@@ -83,7 +83,7 @@ import {
   renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 
 const state = {
   activeTab: 'dashboard',
@@ -1791,25 +1791,31 @@ function renderCetakView() {
   ].join('');
 
   const updateStage = () => {
-    const { students, nominasiList, waliItem } = getSelectedPrintTargets();
     const stage = document.getElementById('print-preview-stage');
-    stage.innerHTML = renderDocumentPreviewHtml({
-      jenis: cfg.jenis,
-      students,
-      nominasiList,
-      waliItem,
-      profil: cache.profil,
-      penggunaanMap: cache.penggunaanMap,
-      berkasMap: cache.berkasMap,
-      options: {
-        paper: cfg.paper,
-        orientation: cfg.orientation,
-        scale: cfg.scale,
-        modeBerkas: cfg.modeBerkas,
-        includeStamp: cfg.includeStamp,
-        includeSk: cfg.includeSk
-      }
-    });
+    if (!stage) return;
+    try {
+      const { students, nominasiList, waliItem } = getSelectedPrintTargets();
+      stage.innerHTML = renderDocumentPreviewHtml({
+        jenis: cfg.jenis,
+        students,
+        nominasiList,
+        waliItem,
+        profil: cache.profil,
+        penggunaanMap: cache.penggunaanMap,
+        berkasMap: cache.berkasMap,
+        options: {
+          paper: cfg.paper,
+          orientation: cfg.orientation,
+          scale: cfg.scale,
+          modeBerkas: cfg.modeBerkas,
+          includeStamp: cfg.includeStamp,
+          includeSk: cfg.includeSk
+        }
+      });
+    } catch (err) {
+      stage.innerHTML = '<div class="alert alert-danger" style="max-width:680px; margin:1rem;">Gagal memuat pratinjau dokumen: ' + esc(err && err.message ? err.message : String(err)) + '</div>';
+      console.error('Preview render error:', err);
+    }
   };
 
   updateStage();

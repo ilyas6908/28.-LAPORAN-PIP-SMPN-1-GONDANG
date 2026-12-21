@@ -276,10 +276,6 @@ function renderKeyValueRows(rows) {
 // 1. SURAT KETERANGAN PENERIMA PIP
 export function renderSuratKeterangan(student, profil, opts = {}) {
   const ttl = [student.tempatLahir, student.tanggalLahir].filter(Boolean).join(', ');
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     renderKopSurat(profil),
@@ -336,10 +332,6 @@ export function renderSuratKeterangan(student, profil, opts = {}) {
 export function renderSuratPemberitahuan(student, profil, opts = {}) {
   const ttl = [student.tempatLahir, student.tanggalLahir].filter(Boolean).join(', ');
   const statusLabel = /aktivasi/i.test(student.keteranganPencairan) ? 'Penerima Aktivasi Rekening PIP' : 'Penerima PIP';
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     renderKopSurat(profil, true),
@@ -566,11 +558,6 @@ export function renderFotoLaporan(student, berkasInput, opts = {}) {
     })
     .join('');
 
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
-
   const html = [
     '<div class="attach-header">',
     '  <div>',
@@ -687,11 +674,6 @@ export function renderPaketLengkap(student, usage, berkas, profil, opts = {}) {
 
 // 7. SK NOMINASI - SURAT KETERANGAN AKTIVASI & TANDA TERIMA
 export function renderSkNominasiAktivasi(nomStudent, totalNominasi, profil, opts = {}) {
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
-
   const html = [
     renderKopSurat(profil, true),
     '<div class="doc-title-block compact">',
@@ -862,11 +844,6 @@ export function renderRekapNotaKolektif(students, penggunaanMap, profil, opts = 
     })
     .join('');
 
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
-
   const html = [
     '<div class="doc-title-block compact">',
     '  <div class="doc-title">REKAPITULASI PEMANFAATAN &amp; NOTA DANA PIP</div>',
@@ -903,11 +880,6 @@ export function renderSuratPernyataan(student, usageInput, profil, opts = {}, be
   const itemsText = items
     .map((it, i) => `${i + 1}. ${it.uraian} (${formatRupiah(it.jumlah)}) — ${it.adaNota === false ? 'Nota Tidak Ada' : 'Nota Ada'}`)
     .join('<br>');
-
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     renderKopSurat(profil, true),
@@ -952,11 +924,6 @@ export function renderSuratPernyataan(student, usageInput, profil, opts = {}, be
 
 // 11. SURAT KETERANGAN PINDAH / ALIH WALI
 export function renderSuratAlihWali(waliItem, profil, opts = {}) {
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
-
   const html = [
     renderKopSurat(profil),
     '<div class="doc-title-block">',
@@ -1151,11 +1118,6 @@ export function renderInstrumenMonev(profil, totalSiswa, opts = {}) {
       return '<tr><td class="ta-center">' + no + '</td><td>' + esc(q) + '</td><td class="ta-center fw-bold">' + ya + '</td><td class="ta-center fw-bold">' + tdk + '</td><td>' + esc(note) + '</td></tr>';
     })
     .join('');
-
-  const waliSignGapHtml =
-    berkas && berkas.ttdWali
-      ? '<div class="wali-sign-gap has-ttd"><img class="wali-ttd-img" src="' + berkas.ttdWali + '" alt="Tanda Tangan Wali Murid"></div>'
-      : '<div class="wali-sign-gap"></div>';
 
   const html = [
     '<div class="doc-title-block compact">',

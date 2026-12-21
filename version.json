@@ -1,5 +1,5 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "releasedAt": "2026-12-21",
-  "notes": "Dasbor statistik & agenda bingkai merah terbuka bagi siswa/umum, TTD Wali digital melekat di pembukuan, editor presisi foto Tim PIP, SK Tim PIP editabel, upload logo Kab/Sekolah & stempel/TTD KS, edit WA Tim PIP terhubung ke gelembung WA, serta syarat foto fokus/presisi/tidak miring."
+  "notes": "Perbaikan pratinjau dokumen blank pada Pusat Cetak (menghapus deklarasi waliSignGapHtml berlebih di templates.js + penangan error pratinjau)."
 }

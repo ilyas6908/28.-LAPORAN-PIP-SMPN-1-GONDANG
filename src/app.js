@@ -85,7 +85,7 @@ import {
   renderUpcomingAgendaBannerHtml
 } from './widgets.js';
 
-const APP_VERSION = '1.8.3';
+const APP_VERSION = '1.8.4';
 
 const state = {
   activeTab: 'dashboard',
@@ -1325,7 +1325,8 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
               '  <div class="upload-card-title">' + esc(sl.title) + '</div>' +
               '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="preview">' : '<span>Belum ada foto</span>') + '</div>' +
               '  <div class="btn-row">' +
-              '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Pilih / Kamera<input type="file" accept="image/*" capture="environment" class="hidden" data-upload-slot="' + sl.key + '"></label>' +
+              '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ambil dari Galeri<input type="file" accept="image/*" class="file-input-sr" data-upload-slot="' + sl.key + '"></label>' +
+              '    <label class="btn btn-sm" style="cursor:pointer;">Jepret Kamera<input type="file" accept="image/*" capture="environment" class="file-input-sr" data-upload-slot="' + sl.key + '"></label>' +
               (img ? '<button type="button" class="btn btn-sm btn-blue" data-precision-slot="' + sl.key + '">Edit / Presisikan</button><button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
               '  </div>' +
               '</div>'
@@ -1362,7 +1363,8 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
               '  <div class="upload-card-title">' + esc(sl.title) + '</div>' +
               '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="berkas">' : '<span>Belum diunggah</span>') + '</div>' +
               '  <div class="btn-row">' +
-              '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Pilih / Scan<input type="file" accept="image/*" class="hidden" data-upload-slot="' + sl.key + '"></label>' +
+              '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ambil dari Galeri<input type="file" accept="image/*" class="file-input-sr" data-upload-slot="' + sl.key + '"></label>' +
+              '    <label class="btn btn-sm" style="cursor:pointer;">Kamera<input type="file" accept="image/*" capture="environment" class="file-input-sr" data-upload-slot="' + sl.key + '"></label>' +
               (img ? '<button type="button" class="btn btn-sm btn-blue" data-precision-slot="' + sl.key + '">Edit / Presisikan</button><button type="button" class="btn btn-sm" data-rotate-slot="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-clear-slot="' + sl.key + '">Hapus</button>' : '') +
               '  </div>' +
               '</div>'
@@ -1378,7 +1380,7 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
         '    </div>',
         '    <div class="btn-row">',
         '      <button type="button" class="btn btn-sm btn-emerald" id="ed-draw-ttd-wali">Tanda Tangan di Layar</button>',
-        '      <label class="btn btn-sm btn-primary" style="cursor:pointer;">Unggah Foto TTD<input type="file" accept="image/*" class="hidden" id="ed-upload-ttd-wali"></label>',
+        '      <label class="btn btn-sm btn-primary" style="cursor:pointer;">Unggah Foto TTD<input type="file" accept="image/*" class="file-input-sr" id="ed-upload-ttd-wali"></label>',
         workingBerkas.ttdWali ? '<button type="button" class="btn btn-sm btn-danger" id="ed-clear-ttd-wali">Hapus TTD</button>' : '',
         '    </div>',
         '  </div>',
@@ -1513,6 +1515,8 @@ function openStudentEditorModal(studentId, activeSubTab = 'dana') {
             showToast('Foto berhasil dikompresi & ditempel ke slot.');
           } catch (err) {
             showToast(err.message, true);
+          } finally {
+            e.target.value = '';
           }
         });
       });
@@ -3043,7 +3047,8 @@ function renderPortalSiswaView() {
                 '  <div class="upload-preview">' + (img ? '<img src="' + img + '" alt="preview">' : '<span>Belum ada foto</span>') + '</div>' +
                 '  <div class="photo-precision-hint">Wajib: fokus jelas, utuh &amp; tidak miring.</div>' +
                 '  <div class="btn-row">' +
-                '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Kamera / Galeri<input type="file" accept="image/*" capture="environment" class="hidden" data-p-upload="' + sl.key + '"></label>' +
+                '    <label class="btn btn-sm btn-primary" style="cursor:pointer;">Pilih dari Galeri<input type="file" accept="image/*" class="file-input-sr" data-p-upload="' + sl.key + '"></label>' +
+                '    <label class="btn btn-sm" style="cursor:pointer;">Kamera<input type="file" accept="image/*" capture="environment" class="file-input-sr" data-p-upload="' + sl.key + '"></label>' +
                 (img ? '<button type="button" class="btn btn-sm" data-p-rotate="' + sl.key + '">Putar 90&deg;</button><button type="button" class="btn btn-sm btn-danger" data-p-clear="' + sl.key + '">Hapus</button>' : '') +
                 '  </div>' +
                 '</div>'
@@ -3093,7 +3098,7 @@ function renderPortalSiswaView() {
         '      </div>',
         '      <div class="btn-row">',
         '        <button type="button" class="btn btn-sm btn-emerald" id="p-draw-ttd-wali">Tanda Tangan di Layar HP</button>',
-        '        <label class="btn btn-sm btn-primary" style="cursor:pointer;">Unggah Foto TTD Kertas Putih<input type="file" accept="image/*" class="hidden" id="p-upload-ttd-wali"></label>',
+        '        <label class="btn btn-sm btn-primary" style="cursor:pointer;">Unggah Foto TTD Kertas Putih<input type="file" accept="image/*" class="file-input-sr" id="p-upload-ttd-wali"></label>',
         b.ttdWali ? '<button type="button" class="btn btn-sm btn-danger" id="p-clear-ttd-wali">Hapus TTD</button>' : '',
         '      </div>',
         '    </div>',
@@ -3381,6 +3386,8 @@ function renderPortalSiswaView() {
           renderPortalSiswaView();
         } catch (err) {
           showToast(err.message, true);
+        } finally {
+          e.target.value = '';
         }
       });
     });
@@ -3741,7 +3748,7 @@ function renderPengaturanView() {
     '          <strong style="font-size:0.82rem;">1. Logo Kabupaten</strong>',
     '          <div class="brand-asset-preview"><img src="', esc(p.logoKabDataUrl || './assets/img/logo-mojokerto.png'), '" alt="Logo Kabupaten"></div>',
     '          <div class="btn-row">',
-    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ubah Logo<input type="file" accept="image/*" class="hidden" data-asset-upload="logoKabDataUrl"></label>',
+    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ubah Logo<input type="file" accept="image/*" class="file-input-sr" data-asset-upload="logoKabDataUrl"></label>',
     p.logoKabDataUrl ? '<button type="button" class="btn btn-sm btn-danger" data-asset-reset="logoKabDataUrl">Default</button>' : '',
     '          </div>',
     '        </div>',
@@ -3749,7 +3756,7 @@ function renderPengaturanView() {
     '          <strong style="font-size:0.82rem;">2. Logo Sekolah</strong>',
     '          <div class="brand-asset-preview"><img src="', esc(p.logoSekolahDataUrl || './assets/img/logo-smpn1.png'), '" alt="Logo Sekolah"></div>',
     '          <div class="btn-row">',
-    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ubah Logo<input type="file" accept="image/*" class="hidden" data-asset-upload="logoSekolahDataUrl"></label>',
+    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Ubah Logo<input type="file" accept="image/*" class="file-input-sr" data-asset-upload="logoSekolahDataUrl"></label>',
     p.logoSekolahDataUrl ? '<button type="button" class="btn btn-sm btn-danger" data-asset-reset="logoSekolahDataUrl">Default</button>' : '',
     '          </div>',
     '        </div>',
@@ -3757,7 +3764,7 @@ function renderPengaturanView() {
     '          <strong style="font-size:0.82rem;">3. Stempel &amp; TTD Kepsek</strong>',
     '          <div class="brand-asset-preview"><img src="', esc(p.stempelTtdDataUrl || './assets/img/stempel-ttd.png'), '" alt="Stempel & TTD Kepsek"></div>',
     '          <div class="btn-row">',
-    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Insert / Ubah<input type="file" accept="image/*" class="hidden" data-asset-upload="stempelTtdDataUrl"></label>',
+    '            <label class="btn btn-sm btn-primary" style="cursor:pointer;">Insert / Ubah<input type="file" accept="image/*" class="file-input-sr" data-asset-upload="stempelTtdDataUrl"></label>',
     p.stempelTtdDataUrl ? '<button type="button" class="btn btn-sm btn-danger" data-asset-reset="stempelTtdDataUrl">Default</button>' : '',
     '          </div>',
     '        </div>',

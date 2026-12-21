@@ -199,38 +199,56 @@ export function parseSheetToStudentRows(wb, sheetName) {
   return results;
 }
 
-/**
- * Compresses an uploaded photo or document scan so IndexedDB can easily store 300+ images
- * while keeping crisp print legibility for KTP, KK, Akta, and receipts.
- */
-export function compressImageFile(file, maxDim = 1400, quality = 0.82) {
+function loadImageElementFromFile(file) {
   return new Promise((resolve, reject) => {
+    const useObjUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
+    if (useObjUrl) {
+      const objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        resolve(img);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        reject(new Error('Gambar tidak dapat dibaca (bila foto format HEIC iPhone, simpan/ubah ke JPG atau screenshot dulu).'));
+      };
+      img.src = objUrl;
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
-      img.onload = () => {
-        let w = img.naturalWidth || img.width;
-        let h = img.naturalHeight || img.height;
-        if (w > maxDim || h > maxDim) {
-          const ratio = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
+      img.onload = () => resolve(img);
       img.onerror = () => reject(new Error('File gambar tidak dapat dibaca.'));
       img.src = reader.result;
     };
     reader.onerror = () => reject(new Error('Gagal membaca file.'));
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * Compresses an uploaded photo or document scan so IndexedDB can easily store 300+ images
+ * while keeping crisp print legibility for KTP, KK, Akta, and receipts.
+ */
+export async function compressImageFile(file, maxDim = 1400, quality = 0.82) {
+  const img = await loadImageElementFromFile(file);
+  let w = img.naturalWidth || img.width;
+  let h = img.naturalHeight || img.height;
+  if (w > maxDim || h > maxDim) {
+    const ratio = Math.min(maxDim / w, maxDim / h);
+    w = Math.round(w * ratio);
+    h = Math.round(h * ratio);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/jpeg', quality);
 }
 
 export function rotateDataUrl(dataUrl, degrees = 90) {
@@ -260,37 +278,26 @@ export function rotateDataUrl(dataUrl, degrees = 90) {
 /**
  * Compresses brand/stamp assets while preserving PNG transparency for stamps & school/district logos.
  */
-export function compressBrandAssetFile(file, maxDim = 640) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        let w = img.naturalWidth || img.width;
-        let h = img.naturalHeight || img.height;
-        if (w > maxDim || h > maxDim) {
-          const ratio = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        const isPng = /png/i.test(file.type || '') || /\.png$/i.test(file.name || '');
-        if (!isPng) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, w, h);
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.9));
-      };
-      img.onerror = () => reject(new Error('File gambar logo/stempel tidak dapat dibaca.'));
-      img.src = reader.result;
-    };
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
-    reader.readAsDataURL(file);
-  });
+export async function compressBrandAssetFile(file, maxDim = 640) {
+  const img = await loadImageElementFromFile(file);
+  let w = img.naturalWidth || img.width;
+  let h = img.naturalHeight || img.height;
+  if (w > maxDim || h > maxDim) {
+    const ratio = Math.min(maxDim / w, maxDim / h);
+    w = Math.round(w * ratio);
+    h = Math.round(h * ratio);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const isPng = /png/i.test(file.type || '') || /\.png$/i.test(file.name || '');
+  if (!isPng) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.drawImage(img, 0, 0, w, h);
+  return isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.9);
 }
 
 /**

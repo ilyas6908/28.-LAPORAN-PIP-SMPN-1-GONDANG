@@ -1,5 +1,5 @@
 {
-  "version": "1.8.3",
+  "version": "1.8.4",
   "releasedAt": "2026-12-21",
-  "notes": "Perbaikan total hasil unduh PDF agar teks tidak bertumpuk/bergeser pada layar HP & tablet (mengisolasi zoom preview ke .paper-stage-wrap serta menghapus CSS zoom di sandbox html2canvas)."
+  "notes": "Memisahkan tombol Ambil dari Galeri (tanpa capture) dan Kamera pada unggah 4 foto laporan & berkas pendukung agar pengguna HP dapat memilih foto dari galeri dengan lancar, serta mempercepat pembacaan gambar."
 }

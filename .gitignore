@@ -1,0 +1,22 @@
+# Office temporary lock files (Excel / Word)
+~$*
+*.tmp
+*.bak
+
+# Confidential school source workbooks, local scan images, and sample PDFs
+#2026*
+*.xlsb
+_*.pdf
+Stempel*
+TTD KS*
+
+# Vercel CLI local link folder & duplicate upload mirror folder
+.vercel/
+.github/
+FOLDER-KHUSUS-GITHUB/
+
+# OS metadata & logs
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

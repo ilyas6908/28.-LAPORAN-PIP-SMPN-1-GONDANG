@@ -7,9 +7,22 @@
 const SHEET_NAME = 'LaporanSiswa';
 const AGENDA_SHEET_NAME = 'AgendaPIP';
 const PUBLIC_SHEET_NAME = 'PengaturanPublik';
+const MASTER_SHEET_NAME = 'MasterPIP';
+const MASTER_CHUNK_SIZE = 30000;
 const DRIVE_ROOT_FOLDER = 'SIM-PIP-SMPN1-Lampiran';
 const DEFAULT_TOKEN = 'PIP-SMPN1-2026';
 const DEFAULT_ADMIN_PIN = 'PIP2026';
+
+// Index-based column mapping (0-based) untuk sheet MasterPIP (chunked snapshot 2 arah)
+const MASTER_COL = {
+  CHUNK_IDX: 0,    // A
+  REV: 1,          // B
+  CHUNK_DATA: 2,   // C
+  UPDATED_AT: 3,   // D
+  UPDATED_BY: 4,   // E
+  SUMMARY_JSON: 5  // F
+};
+const MASTER_HEADERS = ['Chunk Index', 'Revisi', 'Chunk Data JSON', 'Terakhir Diperbarui', 'Oleh', 'Ringkasan JSON'];
 
 // Index-based column mapping (0-based) untuk sheet PengaturanPublik
 const PUB_COL = {
@@ -161,25 +174,129 @@ function setupAgendaSheetIfNeeded() {
   return sheet;
 }
 
-function setupPublicSheetIfNeeded() {
+function setupMasterSheetIfNeeded() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(PUBLIC_SHEET_NAME);
+  let sheet = ss.getSheetByName(MASTER_SHEET_NAME);
   if (!sheet) {
-    sheet = ss.insertSheet(PUBLIC_SHEET_NAME);
-    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setValues([PUB_HEADERS]);
-    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setFontWeight('bold');
+    sheet = ss.insertSheet(MASTER_SHEET_NAME);
+    sheet.getRange(1, 1, 1, MASTER_HEADERS.length).setValues([MASTER_HEADERS]);
+    sheet.getRange(1, 1, 1, MASTER_HEADERS.length).setFontWeight('bold');
     sheet.setFrozenRows(1);
     return sheet;
   }
   const lastCol = sheet.getLastColumn();
   if (lastCol === 0) {
-    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setValues([PUB_HEADERS]);
-    sheet.getRange(1, 1, 1, PUB_HEADERS.length).setFontWeight('bold');
-  } else if (lastCol < PUB_HEADERS.length) {
-    const missing = PUB_HEADERS.slice(lastCol);
+    sheet.getRange(1, 1, 1, MASTER_HEADERS.length).setValues([MASTER_HEADERS]);
+    sheet.getRange(1, 1, 1, MASTER_HEADERS.length).setFontWeight('bold');
+  } else if (lastCol < MASTER_HEADERS.length) {
+    const missing = MASTER_HEADERS.slice(lastCol);
     sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]);
   }
   return sheet;
+}
+
+function getMasterMeta_() {
+  const sheet = setupMasterSheetIfNeeded();
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return { rev: 0, updatedAt: '', updatedBy: '', summary: null, chunks: 0 };
+  }
+  const firstRow = sheet.getRange(2, 1, 1, MASTER_HEADERS.length).getValues()[0];
+  let summary = null;
+  try {
+    summary = firstRow[MASTER_COL.SUMMARY_JSON] ? JSON.parse(String(firstRow[MASTER_COL.SUMMARY_JSON])) : null;
+  } catch (err) {
+    summary = null;
+  }
+  return {
+    rev: Number(firstRow[MASTER_COL.REV] || 0),
+    updatedAt: String(firstRow[MASTER_COL.UPDATED_AT] || ''),
+    updatedBy: String(firstRow[MASTER_COL.UPDATED_BY] || ''),
+    summary: summary,
+    chunks: lastRow - 1
+  };
+}
+
+function readMasterSnapshot_() {
+  const sheet = setupMasterSheetIfNeeded();
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return { rev: 0, updatedAt: '', updatedBy: '', summary: null, snapshot: null };
+  }
+  const rows = sheet.getRange(2, 1, lastRow - 1, MASTER_HEADERS.length).getValues();
+  rows.sort(function (a, b) {
+    return Number(a[MASTER_COL.CHUNK_IDX] || 0) - Number(b[MASTER_COL.CHUNK_IDX] || 0);
+  });
+  let rawJson = '';
+  for (var i = 0; i < rows.length; i++) {
+    rawJson += String(rows[i][MASTER_COL.CHUNK_DATA] || '');
+  }
+  let snapshot = null;
+  try {
+    snapshot = rawJson ? JSON.parse(rawJson) : null;
+  } catch (err) {
+    snapshot = null;
+  }
+  let summary = null;
+  try {
+    summary = rows[0][MASTER_COL.SUMMARY_JSON] ? JSON.parse(String(rows[0][MASTER_COL.SUMMARY_JSON])) : null;
+  } catch (err) {
+    summary = null;
+  }
+  return {
+    rev: Number(rows[0][MASTER_COL.REV] || 0),
+    updatedAt: String(rows[0][MASTER_COL.UPDATED_AT] || ''),
+    updatedBy: String(rows[0][MASTER_COL.UPDATED_BY] || ''),
+    summary: summary,
+    snapshot: snapshot
+  };
+}
+
+function writeMasterSnapshot_(snapshotObj, updatedBy) {
+  const sheet = setupMasterSheetIfNeeded();
+  const curMeta = getMasterMeta_();
+  const nextRev = Number(curMeta.rev || 0) + 1;
+  const nowIso = new Date().toISOString();
+  const safeSnap = snapshotObj || {};
+  const summary = {
+    penerimaCount: Array.isArray(safeSnap.penerima) ? safeSnap.penerima.length : 0,
+    nominasiCount: Array.isArray(safeSnap.nominasi) ? safeSnap.nominasi.length : 0,
+    waliCount: Array.isArray(safeSnap.wali) ? safeSnap.wali.length : 0,
+    penggunaanCount: Array.isArray(safeSnap.penggunaan) ? safeSnap.penggunaan.length : 0,
+    agendaCount: Array.isArray(safeSnap.agenda) ? safeSnap.agenda.length : 0
+  };
+  const summaryJson = JSON.stringify(summary);
+  const fullJson = JSON.stringify(safeSnap);
+  const chunks = [];
+  for (var i = 0; i < fullJson.length; i += MASTER_CHUNK_SIZE) {
+    chunks.push(fullJson.slice(i, i + MASTER_CHUNK_SIZE));
+  }
+  if (!chunks.length) chunks.push('{}');
+
+  const outRows = chunks.map(function (c, idx) {
+    return [idx, nextRev, c, nowIso, String(updatedBy || 'Tim PIP'), idx === 0 ? summaryJson : ''];
+  });
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, MASTER_HEADERS.length).clearContent();
+  }
+  sheet.getRange(2, 1, outRows.length, MASTER_HEADERS.length).setValues(outRows);
+  return { rev: nextRev, updatedAt: nowIso, updatedBy: String(updatedBy || 'Tim PIP'), summary: summary, chunks: outRows.length };
+}
+
+function normalizeDateToken_(raw) {
+  var s = String(raw || '').trim();
+  if (!s) return '';
+  var mIso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (mIso) {
+    return mIso[1] + '-' + ('0' + Number(mIso[2])).slice(-2) + '-' + ('0' + Number(mIso[3])).slice(-2);
+  }
+  var mDmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (mDmy) {
+    return mDmy[3] + '-' + ('0' + Number(mDmy[2])).slice(-2) + '-' + ('0' + Number(mDmy[1])).slice(-2);
+  }
+  return s.replace(/\D/g, '');
 }
 
 function getOrCreateFolder(parent, name) {
@@ -272,6 +389,41 @@ function doGet(e) {
     return jsonOut({ ok: true, publicProfil: cfg, updatedAt: String(row[PUB_COL.UPDATED_AT] || '') });
   }
 
+  if (action === 'masterMeta') {
+    const meta = getMasterMeta_();
+    return jsonOut({ ok: true, rev: meta.rev, updatedAt: meta.updatedAt, updatedBy: meta.updatedBy, summary: meta.summary, chunks: meta.chunks });
+  }
+
+  if (action === 'getMasterSnapshot') {
+    const pin = String(params.pin || '').trim();
+    if (!pin || pin !== getAdminPin()) {
+      return jsonOut({ ok: false, code: 'INVALID_PIN', error: 'Akses Master PIP membutuhkan PIN Tim Pengelola yang valid.' });
+    }
+    const data = readMasterSnapshot_();
+    return jsonOut({ ok: true, rev: data.rev, updatedAt: data.updatedAt, updatedBy: data.updatedBy, summary: data.summary, snapshot: data.snapshot });
+  }
+
+  if (action === 'verifyStudent') {
+    const nisnQ = String(params.nisn || '').replace(/\D/g, '');
+    const dobQ = normalizeDateToken_(params.dob || '');
+    if (!nisnQ || !dobQ) {
+      return jsonOut({ ok: false, error: 'NISN dan Tanggal Lahir wajib diisi.' });
+    }
+    const data = readMasterSnapshot_();
+    const list = (data.snapshot && Array.isArray(data.snapshot.penerima)) ? data.snapshot.penerima : [];
+    const matched = list.find(function (s) {
+      var sNisn = String((s && s.nisn) || '').replace(/\D/g, '');
+      var sDob = normalizeDateToken_((s && (s.tanggalLahir || s.tglLahir || s.dob)) || '');
+      return sNisn && sNisn === nisnQ && sDob && sDob === dobQ;
+    });
+    if (!matched) {
+      return jsonOut({ ok: false, error: 'Data siswa dengan NISN dan Tanggal Lahir tersebut tidak ditemukan.' });
+    }
+    const usageList = (data.snapshot && Array.isArray(data.snapshot.penggunaan)) ? data.snapshot.penggunaan : [];
+    const matchedUsage = usageList.find(function (u) { return u && u.siswaId === matched.id; }) || null;
+    return jsonOut({ ok: true, student: matched, penggunaan: matchedUsage });
+  }
+
   const sheet = setupSheetIfNeeded();
   const lastRow = sheet.getLastRow();
   const rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues() : [];
@@ -360,6 +512,23 @@ function doPost(e) {
       }
       PropertiesService.getScriptProperties().setProperty('ADMIN_PIN', newPin);
       return jsonOut({ ok: true, message: 'PIN Tim Pengelola PIP berhasil diperbarui di Cloud.' });
+    }
+
+    if (body.action === 'saveMasterSnapshot' && body.snapshot) {
+      const pinM = String(body.pin || '').trim();
+      if (!pinM || pinM !== getAdminPin()) {
+        return jsonOut({ ok: false, code: 'INVALID_PIN', error: 'PIN Tim Pengelola PIP tidak sesuai.' });
+      }
+      const resM = writeMasterSnapshot_(body.snapshot, body.updatedBy || 'Tim PIP');
+      return jsonOut({
+        ok: true,
+        rev: resM.rev,
+        updatedAt: resM.updatedAt,
+        updatedBy: resM.updatedBy,
+        summary: resM.summary,
+        chunks: resM.chunks,
+        message: 'Master PIP Rev #' + resM.rev + ' tersimpan ke Cloud Sekolah.'
+      });
     }
 
     if (body.action === 'saveAgenda' && body.agenda) {

@@ -1,0 +1,15 @@
+# Exclude local raw archives, confidential Excel/PDF scans, Windows batch scripts, and mirror folders from Vercel bundle
+#2026*
+*.xlsb
+_*.pdf
+Stempel*
+TTD KS*
+FOLDER-KHUSUS-GITHUB/
+FOLDER-KHUSUS-GAS/
+*.bat
+ZettBOT.md
+prd.md
+revisi.md
+SIM-PIP-SMPN1-.md
+README.md
+.github/

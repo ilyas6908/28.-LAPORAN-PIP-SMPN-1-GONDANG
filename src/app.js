@@ -1,21 +1,33 @@
 import {
+  absorbPipSetupFromHash,
   buildFullBackupJson,
+  buildPipTeamSetupUrl,
   buildStudentPackageJson,
   changeOperatorPin,
+  clearSessionAdminPin,
   deleteAgenda,
   deleteAgendaFromGasCloud,
   getAllAgendas,
+  getMasterSyncMeta,
+  getSessionAdminPin,
   getTeamWaContacts,
   getUpcomingAgendas,
+  onMasterDataChanged,
   pullAgendasFromGasCloud,
+  pullMasterSnapshotFromGasCloud,
   pullPublicProfilFromGasCloud,
   pullReportsFromGasCloud,
   pushAgendaToGasCloud,
+  pushMasterSnapshotToGasCloud,
   pushPublicProfilToGasCloud,
   saveAgenda,
+  setMasterSyncMeta,
+  setSessionAdminPin,
   submitReportToGasCloud,
+  syncMasterTwoWayWithGasCloud,
   verifyOperatorPin,
   verifyStudentForPortal,
+  verifyStudentViaGasCloud,
   computeDashboardStats,
   computeUsageTotals,
   createDefaultBerkas,
@@ -78,14 +90,172 @@ import {
 } from './templates.js';
 import {
   buildAgendaWhatsAppUrl,
+  getAvatarInitials,
+  getPipNotificationsFromCache,
+  getThemeMode,
   getTodayIsoDate,
   initFloatingWhatsappWidget,
+  initPipBottomDock,
+  initThemeManager,
   mountCalendarGridWidget,
+  playPipNotifChime,
+  refreshWhatsappNotifications,
   renderPartnerLogoSlider,
-  renderUpcomingAgendaBannerHtml
+  renderUpcomingAgendaBannerHtml,
+  startHeroTypingLoop,
+  syncPipBottomDockActive,
+  syncPublicPipNotifsBridge,
+  toggleThemeMode
 } from './widgets.js';
 
-const APP_VERSION = '1.8.4';
+const APP_VERSION = '1.12.0';
+
+let masterSyncTimer = null;
+let masterSyncInFlight = false;
+
+function scheduleAutoPushMaster() {
+  if (!isOperatorUnlocked()) return;
+  const prof = getCache().profil || {};
+  if (!String(prof.gasWebhookUrl || '').trim() || !getSessionAdminPin()) return;
+  if (masterSyncTimer) clearTimeout(masterSyncTimer);
+  masterSyncTimer = setTimeout(async () => {
+    if (masterSyncInFlight) return;
+    masterSyncInFlight = true;
+    try {
+      const res = await pushMasterSnapshotToGasCloud(prof.gasWebhookUrl, prof.gasToken, getSessionAdminPin(), 'Tim PIP');
+      if (res && res.ok) {
+        updateDashSyncStrip();
+      }
+    } catch {
+      // Quiet retry on next edit or manual sync
+    } finally {
+      masterSyncInFlight = false;
+    }
+  }, 1800);
+}
+
+async function runManualTwoWayMasterSync(btnEl) {
+  const prof = getCache().profil || {};
+  if (!String(prof.gasWebhookUrl || '').trim()) {
+    showToast('URL Google Apps Script belum diisi. Buka Pengaturan terlebih dahulu.', true);
+    return;
+  }
+  if (!getSessionAdminPin()) {
+    showToast('Silakan Login Tim PIP (PIN) terlebih dahulu untuk sinkron 2 arah Master.', true);
+    openOperatorLoginModal(state.activeTab);
+    return;
+  }
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.dataset.origLabel = btnEl.textContent;
+    btnEl.textContent = 'Menyinkronkan...';
+  }
+  try {
+    const res = await syncMasterTwoWayWithGasCloud({ force: false, updatedBy: 'Tim PIP' });
+    if (!res.ok) throw new Error(res.error || 'Sinkron 2 arah gagal.');
+    if (res.direction === 'pulled') {
+      syncPublicPipNotifsBridge(getCache());
+      refreshWhatsappNotifications();
+      showToast(`Tarik data sukses (Rev #${res.rev}): ${getCache().penerima.length} siswa, ${getCache().nominasi.length} nominasi, ${getCache().waliList.length} wali.`);
+      renderCurrentView();
+    } else if (res.direction === 'pushed') {
+      showToast(`Kirim data sukses (Rev #${res.rev}) ke Cloud! Aplikasi satunya otomatis ikut sinkron.`);
+      updateDashSyncStrip();
+    } else if (res.direction === 'empty_both') {
+      showToast(res.message || 'Cloud Master masih 0 siswa. Dorong data dari 28. LAPORAN PIP dulu.', true);
+      updateDashSyncStrip();
+    } else {
+      showToast(`Data sudah paling mutakhir (Cloud Rev #${res.rev || 0}).`);
+      updateDashSyncStrip();
+    }
+  } catch (err) {
+    showToast('Sinkron Cloud gagal: ' + err.message, true);
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = btnEl.dataset.origLabel || 'Sinkron 2 Arah';
+    }
+  }
+}
+
+function buildDashSyncStripHtml() {
+  const prof = getCache().profil || {};
+  const hasGas = Boolean(String(prof.gasWebhookUrl || '').trim());
+  const unlocked = isOperatorUnlocked();
+  const hasPin = Boolean(getSessionAdminPin());
+  const meta = getMasterSyncMeta();
+  const localTotal = (getCache().penerima || []).length + (getCache().nominasi || []).length + (getCache().waliList || []).length;
+  const lastStr = meta.lastSyncAt
+    ? new Date(meta.lastSyncAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : 'Belum pernah';
+  let statusBadge = '';
+  let hint = '';
+  if (!hasGas) {
+    statusBadge = '<span class="badge badge-warn">Mode Lokal</span>';
+    hint = 'Hubungkan URL GAS (atau pakai Link Setup Tim PIP) agar data selalu sinkron dengan 28. LAPORAN PIP.';
+  } else if (unlocked && !hasPin) {
+    statusBadge = '<span class="badge badge-warn">PIN Sesi Diperlukan</span>';
+    hint = 'Login ulang PIN 1x agar izin sinkron 2 arah MasterPIP aktif pada tab ini.';
+  } else if (meta.localDirty && (meta.rev > 0 || localTotal > 0)) {
+    statusBadge = '<span class="badge badge-warn">Rev #' + meta.rev + ' &bull; Menunggu Push</span>';
+    hint = 'Ada perubahan lokal yang siap dikirim ke Cloud. Klik Sinkron 2 Arah untuk mengirim.';
+  } else if (meta.rev > 0 && localTotal === 0) {
+    statusBadge = '<span class="badge badge-warn">Rev #' + meta.rev + ' &bull; Data Siswa Kosong</span>';
+    hint = 'Cloud Master masih 0 siswa. Buka <strong>28. LAPORAN PIP</strong> (Buka-Aplikasi-Lokal.bat), login PIN, lalu klik <strong>Sinkron 2 Arah</strong>.';
+  } else if (meta.rev > 0) {
+    statusBadge = '<span class="badge badge-ok">Cloud Rev #' + meta.rev + ' &bull; Tersinkron</span>';
+    hint = 'Terakhir sinkron: ' + esc(lastStr);
+  } else {
+    statusBadge = '<span class="badge badge-blue">Siap Sinkron Cloud</span>';
+    hint = unlocked ? 'Klik Sinkron 2 Arah untuk menarik / mendorong Master PIP (55 siswa, nominasi & wali).' : 'Login Tim PIP (PIN) untuk mengaktifkan sinkron otomatis 2 arah.';
+  }
+  return [
+    '<div id="dash-sync-bar" class="card" style="padding:0.62rem 0.9rem; margin-bottom:0.85rem; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.55rem;">',
+    '  <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.45rem; font-size:0.8rem;">',
+    '    <strong>Sinkron Master PIP:</strong> ', statusBadge,
+    '    <span style="color:var(--slate);">', hint, '</span>',
+    '  </div>',
+    '  <div class="btn-row">',
+    hasGas && unlocked && !hasPin ? '    <button type="button" class="btn btn-sm btn-blue" id="dash-btn-sync-login">Aktifkan PIN Sync</button>' : '',
+    hasGas && unlocked && hasPin ? '    <button type="button" class="btn btn-sm btn-emerald" id="dash-btn-sync-2way">Sinkron 2 Arah</button>' : '',
+    hasGas && unlocked ? '    <button type="button" class="btn btn-sm" id="dash-btn-copy-setup">Salin Link Setup</button>' : '',
+    !unlocked && hasGas ? '    <button type="button" class="btn btn-sm btn-blue" id="dash-btn-sync-login">Login PIN untuk Sync</button>' : '',
+    '  </div>',
+    '</div>'
+  ].join('');
+}
+
+function updateDashSyncStrip() {
+  const el = document.getElementById('dash-sync-bar');
+  if (!el) return;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = buildDashSyncStripHtml();
+  const nextEl = wrap.firstElementChild;
+  if (nextEl && el.parentNode) {
+    el.parentNode.replaceChild(nextEl, el);
+    bindDashSyncStripEvents();
+  }
+}
+
+function bindDashSyncStripEvents() {
+  const btnSync = document.getElementById('dash-btn-sync-2way');
+  if (btnSync) btnSync.addEventListener('click', () => runManualTwoWayMasterSync(btnSync));
+  const btnSetup = document.getElementById('dash-btn-copy-setup');
+  if (btnSetup) {
+    btnSetup.addEventListener('click', async () => {
+      const link = buildPipTeamSetupUrl();
+      if (!link) return showToast('URL GAS belum diisi.', true);
+      try {
+        await navigator.clipboard.writeText(link);
+        showToast('Link Setup Tim PIP disalin! Buka di aplikasi satunya agar otomatis tersambung ke Cloud GAS yang sama.');
+      } catch {
+        window.prompt('Salin Link Setup Tim PIP berikut:', link);
+      }
+    });
+  }
+  const btnLogin = document.getElementById('dash-btn-sync-login');
+  if (btnLogin) btnLogin.addEventListener('click', () => openOperatorLoginModal('dashboard'));
+}
 
 const state = {
   activeTab: 'dashboard',
@@ -113,8 +283,11 @@ const state = {
   calendarState: {
     year: new Date().getFullYear(),
     month: new Date().getMonth(),
-    selectedIso: getTodayIsoDate()
+    selectedIso: getTodayIsoDate(),
+    filterKind: 'all'
   },
+  avatarSampleName: 'Raka Pratama',
+  avatarGradIdx: 0,
   portalState: {
     verifiedStudentId: null,
     nisnInput: '',
@@ -186,12 +359,47 @@ function isOperatorUnlocked() {
   }
 }
 
+function jumpToPipCalendarDate(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    state.calendarState.year = Number(m[1]);
+    state.calendarState.month = Number(m[2]) - 1;
+    state.calendarState.selectedIso = iso;
+  }
+  if (state.activeTab === 'lapor' && !isOperatorUnlocked()) {
+    state.portalState.showAgendaCalendar = true;
+    renderPortalSiswaView();
+    const calEl = document.getElementById('portal-cal-card');
+    if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  setActiveTab('dashboard');
+  setTimeout(() => {
+    const calEl = document.getElementById('dash-calendar-root');
+    if (calEl) calEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 60);
+}
+
+function mountPipWhatsappWidget() {
+  initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil, {
+    getCacheFn: () => getCache(),
+    isUnlockedFn: () => isOperatorUnlocked(),
+    onJumpToDate: jumpToPipCalendarDate,
+    onToast: showToast
+  });
+}
+
 function setOperatorUnlockedState(unlocked) {
   try {
     if (unlocked) sessionStorage.setItem(SESSION_OPERATOR_KEY, '1');
-    else sessionStorage.removeItem(SESSION_OPERATOR_KEY);
+    else {
+      sessionStorage.removeItem(SESSION_OPERATOR_KEY);
+      clearSessionAdminPin();
+    }
   } catch {}
   document.body.classList.toggle('portal-student-mode', !unlocked);
+  refreshWhatsappNotifications();
+  syncPipBottomDockActive(state.activeTab, unlocked);
 }
 
 function openOperatorLoginModal(targetTabAfterLogin = 'dashboard') {
@@ -244,6 +452,7 @@ function openOperatorLoginModal(targetTabAfterLogin = 'dashboard') {
         pinInp.select();
         return;
       }
+      setSessionAdminPin(pinInp.value);
       setOperatorUnlockedState(true);
       closeModal();
       try {
@@ -252,9 +461,25 @@ function openOperatorLoginModal(targetTabAfterLogin = 'dashboard') {
         }
       } catch {}
       const nextTab = ADMIN_ONLY_TABS.has(targetTabAfterLogin) ? targetTabAfterLogin : 'dashboard';
-      showToast('Login Tim Pengelola berhasil! Seluruh menu admin terbuka.');
+      showToast('Login Tim Pengelola berhasil! Memeriksa sinkron data Master PIP...');
       setActiveTab(nextTab);
       maybeNotifyUpcomingAgendas(true);
+      const profLogin = getCache().profil || {};
+      if (String(profLogin.gasWebhookUrl || '').trim()) {
+        syncMasterTwoWayWithGasCloud({ force: false, updatedBy: 'Tim PIP' })
+          .then((syncRes) => {
+            if (syncRes && syncRes.direction === 'pulled') {
+              syncPublicPipNotifsBridge(getCache());
+              refreshWhatsappNotifications();
+              showToast(`Master PIP tersinkron (Rev #${syncRes.rev}): ${getCache().penerima.length} siswa aktif.`);
+              renderCurrentView();
+            } else if (syncRes && syncRes.direction === 'pushed') {
+              showToast(`Master PIP diunggah ke Cloud (Rev #${syncRes.rev}).`);
+              updateDashSyncStrip();
+            }
+          })
+          .catch(() => {});
+      }
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Buka Menu Admin';
@@ -274,6 +499,7 @@ function setActiveTab(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
+  syncPipBottomDockActive(tab, isOperatorUnlocked());
   window.location.hash = tab;
   renderCurrentView();
 }
@@ -501,6 +727,29 @@ function renderCurrentView() {
   }
 }
 
+const AVATAR_GRADIENT_PRESETS = [
+  { name: 'Emerald Sky', css: 'linear-gradient(135deg, #0d9488 0%, #0284c7 100%)' },
+  { name: 'Indigo Violet', css: 'linear-gradient(135deg, #4f46e5 0%, #9333ea 100%)' },
+  { name: 'Rose Amber', css: 'linear-gradient(135deg, #e11d48 0%, #d97706 100%)' },
+  { name: 'Deep Forest', css: 'linear-gradient(135deg, #059669 0%, #0f766e 100%)' }
+];
+
+function syncThemeCardUi() {
+  const isDark = getThemeMode() === 'dark';
+  const lbl = document.getElementById('theme-card-status');
+  const btn = document.getElementById('card-theme-toggle');
+  if (lbl) {
+    lbl.textContent = isDark
+      ? 'Tema Gelap Malam aktif — nyaman di mata & kontras tinggi'
+      : 'Tema Terang Siang aktif — latar bersih & optimal untuk cetak';
+  }
+  if (btn) {
+    btn.innerHTML = isDark
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="19.78" x2="19.78" y2="4.22"/></svg><span>Mode Terang</span>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><span>Mode Gelap</span>';
+  }
+}
+
 function renderDashboardView() {
   const cache = getCache();
   const stats = computeDashboardStats();
@@ -527,6 +776,69 @@ function renderDashboardView() {
         '  <button class="btn" id="dash-go-login">Login Tim PIP</button>',
         '</div>'
       ].join('');
+
+  const avName = state.avatarSampleName || 'Raka Pratama';
+  const avGrad = AVATAR_GRADIENT_PRESETS[state.avatarGradIdx % AVATAR_GRADIENT_PRESETS.length] || AVATAR_GRADIENT_PRESETS[0];
+  const avInitials = getAvatarInitials(avName);
+
+  const modernShowcaseHtml = [
+    '<div class="grid-2" style="margin-bottom:1rem;">',
+    '  <div class="magic-border-card">',
+    '    <div class="magic-border-inner">',
+    '      <span class="magic-badge-pill">Linear Magic Border &bull; Fitur Unggulan</span>',
+    '      <h3 style="margin:0 0 0.25rem; font-size:1.05rem; color:#f8fafc;">Laporan PIP Terpadu Berbasis Bukti Visual</h3>',
+    '      <p style="margin:0; font-size:0.82rem; color:#94a3b8;">Seluruh berkas penerima, pemberitahuan wali, pembukuan dana, 4 foto bukti, dan KTP/KK/Akta tersusun rapi siap cetak.</p>',
+    '      <ul class="magic-feature-list">',
+    '        <li>Presisi kertas A4 &amp; F4 (Portrait &amp; Landscape) dengan footer tanggal cetak otomatis.</li>',
+    '        <li>TTD Wali Murid digital &amp; Stempel Kepala Sekolah transparan menempel otomatis.</li>',
+    '        <li>Ekspor 1 klik ke Print, PDF, Microsoft Word (.docx), Excel (.xlsx), JSON &amp; ZIP.</li>',
+    '      </ul>',
+    '    </div>',
+    '  </div>',
+
+    '  <div style="display:flex; flex-direction:column; gap:0.85rem;">',
+    '    <div class="theme-toggle-card">',
+    '      <div class="theme-toggle-meta">',
+    '        <strong>Kontras Tema Aplikasi (Dark / Light Mode)</strong>',
+    '        <small id="theme-card-status">Ubah tampilan antara mode gelap malam &amp; terang siang (dokumen cetak tetap putih).</small>',
+    '      </div>',
+    '      <button type="button" class="theme-switch-btn" id="card-theme-toggle">Ganti Tema</button>',
+    '    </div>',
+
+    '    <div class="avatar-gen-card">',
+    '      <div class="card-title" style="margin-bottom:0.55rem; font-size:0.92rem;">Avatar Initials Generator (Real-Time)</div>',
+    '      <div class="avatar-gen-row">',
+    '        <div class="avatar-circle-badge" id="avatar-preview-badge" style="background:', avGrad.css, ';">', esc(avInitials), '</div>',
+    '        <div style="flex:1; min-width:0;">',
+    '          <label for="avatar-name-input" style="display:block; font-size:0.74rem; font-weight:700; color:var(--muted); margin-bottom:4px;">Ketik Nama Lengkap (contoh: Raka Pratama &rarr; RP)</label>',
+    '          <input class="input" id="avatar-name-input" type="text" placeholder="Ketik nama lengkap..." value="', esc(avName), '">',
+    '          <div class="avatar-palette-dots" aria-label="Pilih warna gradien lencana">',
+    AVATAR_GRADIENT_PRESETS.map((g, idx) =>
+      '<button type="button" class="avatar-palette-dot' + (idx === state.avatarGradIdx ? ' is-active' : '') + '" data-av-grad="' + idx + '" style="background:' + g.css + ';" title="' + esc(g.name) + '"></button>'
+    ).join(''),
+    '          </div>',
+    '        </div>',
+    '      </div>',
+    '    </div>',
+    '  </div>',
+    '</div>',
+
+    '<div class="editorial-mix-card">',
+    '  <div>',
+    '    <div class="editorial-kicker">Standar Tata Kelola &bull; Editorial Mix</div>',
+    '    <h2 class="editorial-serif-title">Akuntabilitas Penyaluran Dana Pendidikan yang Presisi &amp; Bebas Temuan Monev</h2>',
+    '    <p class="editorial-sans-copy">Dirancang selaras Persesjen No. 10/2025 untuk memadukan kemudahan lapor siswa lewat kamera galeri HP dengan ketelitian audit tim pengelola sekolah: validasi uang saku, nota belanja, berkas 1 halaman, serta sinkronisasi Cloud lintas perangkat.</p>',
+    '  </div>',
+    '  <div class="editorial-mono-block" aria-label="Ringkasan Teknis Sistem">',
+    '    <div><span class="em-c">// Spesifikasi Teknis SIM-PIP</span></div>',
+    '    <div><span class="em-k">SEKOLAH</span>   : <span class="em-v">"', esc(profil.nomenklatur || 'SMPN 1 GONDANG'), '"</span></div>',
+    '    <div><span class="em-k">KERTAS</span>    : <span class="em-v">"A4 (210x297) &amp; F4 (215x330)"</span></div>',
+    '    <div><span class="em-k">SAKU_MAX</span>  : <span class="em-v">"Rp 200.000 / pencairan"</span></div>',
+    '    <div><span class="em-k">BERKAS</span>    : <span class="em-v">"4 Foto + KTP/KK/Akta 1 Hal"</span></div>',
+    '    <div><span class="em-k">BACKUP</span>    : <span class="em-v">"JSON, ZIP &amp; Cloud GAS"</span></div>',
+    '  </div>',
+    '</div>'
+  ].join('');
 
   const bottomSectionsHtml = unlocked
     ? [
@@ -581,13 +893,24 @@ function renderDashboardView() {
       ].join('');
 
   mainEl.innerHTML = [
-    '<div class="page-head">',
-    '  <div>',
-    '    <h1>Dashboard Statistik &amp; Agenda PIP &mdash; ', esc(profil.nomenklatur), '</h1>',
-    '    <p>Tahun Pelajaran ', esc(profil.tahunPelajaran), ' &bull; Plt./Kepala Sekolah: ', esc(profil.kepalaSekolah), '</p>',
-    '  </div>',
+    '<section class="hero-typing-banner">',
+    '  <div class="hero-glow-orb" aria-hidden="true"></div>',
+    '  <div class="hero-banner-inner">',
+    '    <div style="flex:1; min-width:250px;">',
+    '      <div class="hero-kicker">Tahun Pelajaran ', esc(profil.tahunPelajaran), ' &bull; Plt./Kepsek: ', esc(profil.kepalaSekolah), '</div>',
+    '      <h1 class="gradient-text-hero">SIM-PIP ', esc(profil.nomenklatur || 'SMPN 1 GONDANG'), '</h1>',
+    '      <div class="hero-typing-row">',
+    '        <span class="hero-typing-prefix">Unggulan:</span>',
+    '        <span class="hero-typing-word" id="hero-typing-text">Cetak Presisi A4 &amp; F4 Siap Jilid</span>',
+    '        <span class="hero-cursor" aria-hidden="true"></span>',
+    '      </div>',
+    '      <p class="hero-subcopy">Portal terpadu pelaporan penggunaan dana PIP, dokumentasi foto &amp; berkas 1 halaman, kalender agenda interaktif, serta ekspor PDF/DOCX/Excel lintas perangkat.</p>',
+    '    </div>',
     headActionsHtml,
-    '</div>',
+    '  </div>',
+    '</section>',
+
+    buildDashSyncStripHtml(),
 
     '<div class="stats-grid">',
     '  <div class="stat-card">',
@@ -614,15 +937,50 @@ function renderDashboardView() {
 
     '<div class="agenda-red-frame">',
     '  <div class="agenda-red-head">',
-    '    <h2 class="agenda-red-title">&#128197; Agenda &amp; Jadwal Penting Kegiatan PIP Sekolah</h2>',
-    '    <span class="agenda-red-badge">', unlocked ? 'Kelola &amp; Bagikan Agenda (Tim PIP)' : 'Pengumuman Resmi Dapat Dibaca Siswa &amp; Wali', '</span>',
+    '    <h2 class="agenda-red-title">&#128197; Agenda &amp; Pengumuman Penting Kegiatan PIP Sekolah</h2>',
+    '    <span class="agenda-red-badge">', unlocked ? 'Klik Tanggal untuk Tambah Agenda / Pengumuman' : 'Pengumuman Resmi Dapat Dibaca Siswa &amp; Wali', '</span>',
     '  </div>',
     bannerHtml,
     '  <div id="dash-calendar-root"></div>',
     '</div>',
 
+    modernShowcaseHtml,
     bottomSectionsHtml
   ].join('');
+
+  startHeroTypingLoop(document.getElementById('hero-typing-text'), [
+    'Cetak Presisi A4 & F4 Siap Jilid',
+    'Portal Lapor Mandiri Siswa & Orang Tua',
+    '4 Foto Bukti + KTP/KK/Akta 1 Halaman',
+    'Anti-Temuan Monev & Backup JSON/ZIP'
+  ]);
+  syncThemeCardUi();
+
+  const cardThemeBtn = document.getElementById('card-theme-toggle');
+  if (cardThemeBtn) {
+    cardThemeBtn.addEventListener('click', () => {
+      toggleThemeMode();
+      syncThemeCardUi();
+    });
+  }
+
+  const avInp = document.getElementById('avatar-name-input');
+  const avBadge = document.getElementById('avatar-preview-badge');
+  if (avInp && avBadge) {
+    avInp.addEventListener('input', (e) => {
+      state.avatarSampleName = e.target.value;
+      avBadge.textContent = getAvatarInitials(state.avatarSampleName);
+    });
+  }
+  mainEl.querySelectorAll('[data-av-grad]').forEach((dotBtn) => {
+    dotBtn.addEventListener('click', () => {
+      const idx = Number(dotBtn.dataset.avGrad) || 0;
+      state.avatarGradIdx = idx;
+      const g = AVATAR_GRADIENT_PRESETS[idx] || AVATAR_GRADIENT_PRESETS[0];
+      if (avBadge) avBadge.style.background = g.css;
+      mainEl.querySelectorAll('[data-av-grad]').forEach((b, i) => b.classList.toggle('is-active', i === idx));
+    });
+  });
 
   mountCalendarGridWidget({
     containerEl: document.getElementById('dash-calendar-root'),
@@ -630,6 +988,7 @@ function renderDashboardView() {
     cache,
     editable: unlocked,
     includeTeamOnly: unlocked,
+    onRequestLogin: () => openOperatorLoginModal('dashboard'),
     onSaveAgenda: async (payload) => {
       const saved = await saveAgenda(payload);
       const prof = getCache().profil || {};
@@ -643,6 +1002,8 @@ function renderDashboardView() {
       } else {
         showToast('Agenda "' + saved.judul + '" tersimpan. Aktifkan GAS / Ekspor JSON agar tampil di HP lain.');
       }
+      syncPublicPipNotifsBridge(getCache());
+      refreshWhatsappNotifications();
       renderDashboardView();
       return saved;
     },
@@ -657,6 +1018,8 @@ function renderDashboardView() {
           showToast('Terhapus lokal, Cloud error: ' + err.message, true);
         }
       }
+      syncPublicPipNotifsBridge(getCache());
+      refreshWhatsappNotifications();
       showToast('Agenda PIP dihapus.');
       renderDashboardView();
     },
@@ -686,6 +1049,7 @@ function renderDashboardView() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('click', fn);
   };
+  bindDashSyncStripEvents();
   bindClick('dash-go-cetak', () => setActiveTab('cetak'));
   bindClick('dash-go-siswa', () => setActiveTab('siswa'));
   bindClick('dash-go-lapor', () => setActiveTab('lapor'));
@@ -2709,7 +3073,7 @@ async function handleRestoreBackupArchive(file, mode = 'merge', onSuccess) {
   }
   const res = await importBackupJson(payload, mode);
   applyBrandLogosToShell();
-  initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+  mountPipWhatsappWidget();
   showToast(`Restore (${res.mode}) berhasil: ${res.count} entri diproses.`);
   if (onSuccess) onSuccess(res);
   return res;
@@ -2743,8 +3107,29 @@ function renderSyncView() {
       ].join('')
     : '';
 
+  const masterMeta = getMasterSyncMeta();
+  const hasGasUrl = Boolean(String(cache.profil?.gasWebhookUrl || '').trim());
+  const masterCardHtml = [
+    '<div class="card" style="margin-bottom:1rem; border-left:4px solid #14b8a6;">',
+    '  <div class="card-title">0. Sinkron 2 Arah Cloud Master (28. LAPORAN PIP &harr; SIM Sekolah Pro)</div>',
+    '  <div class="btn-row" style="margin-bottom:0.55rem;">',
+    hasGasUrl ? '    <span class="badge badge-ok">GAS Terhubung</span>' : '    <span class="badge badge-warn">URL GAS Belum Diisi</span>',
+    '    <span class="badge badge-blue">Cloud Rev #' + masterMeta.rev + '</span>',
+    masterMeta.localDirty ? '    <span class="badge badge-warn">Ada Perubahan Lokal Belum Terkirim</span>' : '',
+    '  </div>',
+    '  <p style="font-size:0.83rem; color:var(--slate); margin-top:0;">Setiap perubahan <strong>Penerima PIP, SK Nominasi, Alih Wali, Penggunaan Dana, &amp; Agenda</strong> otomatis saling sinkron 2 arah lewat Google Sheets privat sekolah Anda &mdash; <strong>tanpa</strong> mempublikasikan data siswa ke GitHub publik.</p>',
+    '  <div class="btn-row">',
+    '    <button type="button" class="btn btn-emerald" id="btn-sync-master-2way">Sinkron 2 Arah Sekarang</button>',
+    '    <button type="button" class="btn btn-sm btn-blue" id="btn-sync-master-pull">Tarik dari Cloud</button>',
+    '    <button type="button" class="btn btn-sm" id="btn-sync-master-push">Dorong ke Cloud</button>',
+    '    <button type="button" class="btn btn-sm" id="btn-copy-setup-link">Salin Link Setup Tim PIP</button>',
+    '  </div>',
+    '</div>'
+  ].join('');
+
   mainEl.innerHTML = [
-    '<div class="page-head"><div><h1>Impor Excel (.xlsb / .xlsx), Backup (.json / .zip) &amp; Restore Multi-Device</h1><p>Perbarui data langsung dari file SIPINTAR, cadangkan seluruh database beserta foto ke file JSON atau ZIP, dan pulihkan antar perangkat.</p></div></div>',
+    '<div class="page-head"><div><h1>Impor Excel (.xlsb / .xlsx), Backup (.json / .zip) &amp; Restore Multi-Device</h1><p>Perbarui data langsung dari file SIPINTAR, sinkron 2 arah via Cloud GAS, cadangkan database beserta foto ke JSON/ZIP, dan pulihkan antar perangkat.</p></div></div>',
+    masterCardHtml,
     '<div class="grid-2">',
     '  <div class="card">',
     '    <div class="card-title">1. Impor Data dari File Excel (.xlsb / .xlsx / .csv)</div>',
@@ -2801,6 +3186,45 @@ function renderSyncView() {
     '  <button class="btn btn-danger" id="btn-reset-seed">Reset Data Awal SMPN 1 Gondang</button>',
     '</div>'
   ].join('');
+
+  document.getElementById('btn-sync-master-2way')?.addEventListener('click', (e) => {
+    runManualTwoWayMasterSync(e.currentTarget);
+  });
+  document.getElementById('btn-sync-master-pull')?.addEventListener('click', async () => {
+    const prof = getCache().profil || {};
+    try {
+      const res = await pullMasterSnapshotFromGasCloud(prof.gasWebhookUrl, prof.gasToken, getSessionAdminPin(), { force: true });
+      if (!res.ok) throw new Error(res.error || 'Gagal menarik data.');
+      if (res.emptyRemote) return showToast('Cloud Master masih kosong. Klik "Dorong ke Cloud" dari 28. LAPORAN PIP dulu.', true);
+      syncPublicPipNotifsBridge(getCache());
+      refreshWhatsappNotifications();
+      showToast(`Tarik penuh sukses (Rev #${res.rev}): ${getCache().penerima.length} siswa aktif.`);
+      renderSyncView();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+  document.getElementById('btn-sync-master-push')?.addEventListener('click', async () => {
+    const prof = getCache().profil || {};
+    try {
+      const res = await pushMasterSnapshotToGasCloud(prof.gasWebhookUrl, prof.gasToken, getSessionAdminPin(), 'Tim PIP');
+      if (!res.ok) throw new Error(res.error || 'Gagal mendorong data.');
+      showToast(`Data master berhasil dikirim ke Cloud (Rev #${res.rev})!`);
+      renderSyncView();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+  document.getElementById('btn-copy-setup-link')?.addEventListener('click', async () => {
+    const link = buildPipTeamSetupUrl();
+    if (!link) return showToast('URL GAS belum diisi di menu Pengaturan.', true);
+    try {
+      await navigator.clipboard.writeText(link);
+      showToast('Link Setup Tim PIP disalin! Buka link tersebut di perangkat / aplikasi satunya.');
+    } catch {
+      window.prompt('Salin Link Setup Tim PIP berikut:', link);
+    }
+  });
 
   document.getElementById('inp-import-excel').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -2881,7 +3305,7 @@ function renderSyncView() {
     if (confirm('Yakin reset database ke 55 siswa bawaan awal? Pastikan sudah Backup JSON atau ZIP jika ada foto penting.')) {
       await resetAllToDefaultSeed();
       applyBrandLogosToShell();
-      initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+      mountPipWhatsappWidget();
       showToast('Database dikembalikan ke data awal XLSB.');
       setActiveTab('dashboard');
     }
@@ -3282,13 +3706,24 @@ function renderPortalSiswaView() {
   if (!student || ps.subStep === 1) {
     const formVerify = document.getElementById('portal-verify-form');
     if (formVerify) {
-      formVerify.addEventListener('submit', (e) => {
+      formVerify.addEventListener('submit', async (e) => {
         e.preventDefault();
         const nisnVal = document.getElementById('portal-nisn').value.trim();
         const dobVal = document.getElementById('portal-dob').value.trim();
         ps.nisnInput = nisnVal;
         ps.dobInput = dobVal;
-        const res = verifyStudentForPortal(nisnVal, dobVal);
+        let res = verifyStudentForPortal(nisnVal, dobVal);
+        if (!res.ok && String((getCache().profil || {}).gasWebhookUrl || '').trim()) {
+          const btnSub = formVerify.querySelector('button[type="submit"]');
+          if (btnSub) { btnSub.disabled = true; btnSub.textContent = 'Memeriksa Cloud...'; }
+          try {
+            const cRes = await verifyStudentViaGasCloud(getCache().profil.gasWebhookUrl, getCache().profil.gasToken, nisnVal, dobVal);
+            if (cRes && cRes.ok && cRes.student) res = cRes;
+            else if (cRes && cRes.error) res = { ok: false, error: cRes.error };
+          } finally {
+            if (btnSub) { btnSub.disabled = false; btnSub.textContent = 'Masuk Portal'; }
+          }
+        }
         if (!res.ok) {
           ps.verifyError = res.error;
           renderPortalSiswaView();
@@ -3296,8 +3731,8 @@ function renderPortalSiswaView() {
         }
         ps.verifyError = '';
         ps.verifiedStudentId = res.student.id;
-        ps.draftUsage = JSON.parse(JSON.stringify(cache.penggunaanMap.get(res.student.id) || createDefaultUsage(res.student)));
-        ps.draftBerkas = JSON.parse(JSON.stringify(cache.berkasMap.get(res.student.id) || createDefaultBerkas(res.student.id)));
+        ps.draftUsage = JSON.parse(JSON.stringify(getCache().penggunaanMap.get(res.student.id) || createDefaultUsage(res.student)));
+        ps.draftBerkas = JSON.parse(JSON.stringify(getCache().berkasMap.get(res.student.id) || createDefaultBerkas(res.student.id)));
         ps.lastCloudResult = null;
         ps.subStep = 2;
         showToast('Selamat datang, ' + res.student.namaPd + '. Silakan lengkapi laporan Anda.');
@@ -3550,11 +3985,11 @@ function renderPetunjukView() {
           '<div class="card">',
           '  <div class="card-title">Panduan Melapor Mandiri PIP (Untuk Siswa &amp; Orang Tua)</div>',
           '  <div class="guide-step-list">',
-          '    <div class="guide-step-item"><div class="guide-num">1</div><div><strong>Buka Portal Siswa &amp; Verifikasi Identitas</strong><br>Buka tab <strong>Portal Siswa</strong> (atau tautan langsung dari wali kelas/grup WA sekolah), lalu masukkan <strong>NISN (10 digit)</strong> dan <strong>Tanggal Lahir</strong> ananda. Hanya data milik ananda sendiri yang akan tampil.</div></div>',
-          '    <div class="guide-step-item"><div class="guide-num">2</div><div><strong>Isi Rincian Penggunaan Dana PIP</strong><br>Catat tanggal pencairan bank, uang saku (maksimal Rp 200.000), nama &amp; nomor WA wali, lalu tambahkan rincian belanja kebutuhan sekolah (seragam, sepatu hitam, tas, buku/LKS, ATK). Pastikan sisa saldo tidak negatif.</div></div>',
-          '    <div class="guide-step-item"><div class="guide-num">3</div><div><strong>Foto Langsung 4 Bukti Laporan + Berkas KTP/KK/Akta &amp; TTD Wali</strong><br>Gunakan kamera HP untuk mengambil: (1) Foto ananda memegang uang + buku tabungan/ATM, (2) Foto struk penarikan bank, (3) Foto nota belanja, (4) Foto barang yang dibeli; serta fotokopi/foto KTP Bapak &amp; Ibu, Kartu Keluarga, Akta Lahir, dan bubuhkan <strong>Tanda Tangan Wali Murid</strong>. <span style="color:#991b1b; font-weight:700;">Syarat mutlak: Semua foto wajib FOKUS (tidak blur), PRESISI (tidak terpotong), jelas terbaca, dan TIDAK MIRING!</span></div></div>',
-          '    <div class="guide-step-item"><div class="guide-num">4</div><div><strong>Kirim ke Petugas PIP &amp; Unduh PDF Arsip</strong><br>Pilih <strong>Kirim Langsung Online</strong> (jika tombol aktif), atau tekan tombol <strong>Kirim via WhatsApp</strong> ke Pak Ilyas / Bu Auliya / Bu Rika lalu lampirkan file <code>Paket-Lapor-PIP-*.json</code>. Jangan lupa unduh file <strong>PDF</strong> untuk simpanan orang tua.</div></div>',
-          '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Serahkan Nota Asli &amp; Berkas Fisik ke Sekolah</strong><br>Setelah diverifikasi tim PIP, serahkan berkas fisik cetak + nota asli rangkap 2 kepada petugas pengumpul di sekolah sesuai batas jadwal aktivasi.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">1</div><div><strong>Buka Portal Siswa &amp; Verifikasi Identitas</strong><br>Buka tab <strong>Portal Siswa</strong> (atau tautan langsung <code>?mode=lapor</code> dari wali kelas/grup WA sekolah), lalu masukkan <strong>NISN (10 digit)</strong> dan <strong>Tanggal Lahir</strong> ananda. Jika data belum ada di HP, sistem otomatis memeriksa ke server Cloud sekolah (<em>verifyStudent</em>) sehingga hanya data ananda sendiri yang tampil.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">2</div><div><strong>Isi Rincian Penggunaan Dana PIP</strong><br>Catat tanggal pencairan bank, uang saku (maksimal Rp 200.000), nama &amp; nomor WA wali (format otomatis <strong>+628...</strong>), lalu tambahkan rincian belanja kebutuhan sekolah (seragam, sepatu hitam, tas, buku/LKS, ATK). Pastikan sisa saldo tidak negatif.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">3</div><div><strong>Foto Langsung 4 Bukti Laporan + Berkas KTP/KK/Akta &amp; TTD Wali</strong><br>Gunakan kamera HP atau tombol Galeri untuk mengambil: (1) Foto ananda memegang uang + buku tabungan/ATM, (2) Foto struk penarikan bank, (3) Foto nota belanja, (4) Foto barang yang dibeli; serta foto <strong>KTP Bapak &amp; Ibu (atas-bawah)</strong>, <strong>Kartu Keluarga</strong>, <strong>Akta Lahir</strong>, dan bubuhkan <strong>Tanda Tangan Wali Murid</strong>. <span style="color:#991b1b; font-weight:700;">Syarat mutlak: Semua foto wajib FOKUS (tidak blur), PRESISI (tidak terpotong), jelas terbaca, dan TIDAK MIRING!</span></div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">4</div><div><strong>Pantau Kalender Modern, Bar Bawah &amp; Notifikasi Gelembung WA</strong><br>Gunakan <strong>bar navigasi bawah 5 tombol</strong> (<em>Beranda, Lapor PIP, Kalender, Petunjuk, Lainnya</em>) untuk pindah menu cepat dari HP/desktop. Kalender 2 kolom menampilkan <strong>hitung mundur otomatis</strong> (<em>HARI INI / BESOK / H-x</em>), <strong>legenda titik warna</strong>, serta filter cepat. Ketuk <strong>Gelembung WA</strong> (<strong>titik merah + angka</strong>) untuk membaca pengumuman atau menghubungi Tim PIP.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Kirim ke Petugas PIP, Unduh PDF &amp; Kembali ke SIM Utama</strong><br>Pilih <strong>Kirim Langsung Online</strong> (jika GAS aktif) atau kirim file <code>Paket-Lapor-PIP-*.json</code> via WhatsApp ke Tim PIP. Unduh file <strong>PDF</strong> untuk arsip orang tua, serahkan berkas fisik rangkap 2 ke sekolah, dan gunakan tombol <strong>&larr; SIM Utama</strong> di pojok kanan atas untuk kembali ke Portal Sekolah.</div></div>',
           '  </div>',
           '  <div class="btn-row" style="margin-top:1rem;"><button type="button" class="btn btn-emerald" id="guide-go-portal">Buka Portal Siswa Sekarang &rarr;</button></div>',
           '</div>'
@@ -3568,7 +4003,9 @@ function renderPetunjukView() {
           '    <div class="guide-step-item"><div class="guide-num">2</div><div><strong>Terima Kiriman Paket Siswa via WhatsApp (.json)</strong><br>Saat orang tua mengirim file <code>Paket-Lapor-PIP-*.json</code> ke WhatsApp Pak Ilyas / Bu Auliya / Bu Rika, buka tab <strong>Data &amp; Foto &rarr; Terima Paket Siswa (.json)</strong>. Seluruh isian belanja &amp; 8 foto otomatis masuk ke database lokal tanpa menimpa data anak lain!</div></div>',
           '    <div class="guide-step-item"><div class="guide-num">3</div><div><strong>Atau Tarik Laporan dari Server Cloud (Jika GAS Diaktifkan)</strong><br>Klik tombol <strong>Tarik Laporan Cloud</strong> di tab <strong>Data &amp; Foto</strong> untuk mengunduh otomatis semua laporan siswa yang masuk lewat Google Apps Script ke laptop operator.</div></div>',
           '    <div class="guide-step-item"><div class="guide-num">4</div><div><strong>Import Pembaruan Data Excel / XLSB / SIPINTAR &amp; Kelola CRUD</strong><br>Klik <strong>Import Excel / CSV</strong> pada tab <strong>Data &amp; Foto</strong> maupun <strong>SK Nominasi</strong> untuk menambah/memperbarui data penerima, atau gunakan tombol <strong>Edit Data</strong> / <strong>Hapus</strong> di setiap baris tabel.</div></div>',
-          '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Cetak Presisi F4 / A4, Ekspor PDF, DOCX, ZIP &amp; Backup</strong><br>Masuk ke <strong>Pusat Cetak</strong> untuk mencetak satuan atau massal pada kertas <strong>F4 (215 &times; 330 mm)</strong> / A4 Portrait maupun Landscape, lalu unduh backup lengkap JSON secara berkala.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Cetak Presisi F4 / A4, Ekspor PDF, DOCX, ZIP &amp; Backup</strong><br>Masuk ke <strong>Pusat Cetak</strong> untuk mencetak satuan atau massal pada kertas <strong>F4 (215 &times; 330 mm)</strong> / A4 Portrait maupun Landscape, lalu unduh backup lengkap JSON/ZIP secara berkala.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">6</div><div><strong>Sinkron 2 Arah Master PIP (28. LAPORAN PIP &harr; SIM Sekolah Pro)</strong><br>Setelah Login PIN, setiap perubahan Penerima, Nominasi, Alih Wali, Penggunaan Dana, &amp; Agenda otomatis terkirim ke sheet <code>MasterPIP</code> (status <strong>Cloud Rev #X</strong> di Dashboard). Klik <strong>Sinkron 2 Arah</strong> untuk menyamakan data antar perangkat, atau klik <strong>Salin Link Setup</strong> (berakhiran <code>#setup=...</code>) untuk menghubungkan aplikasi satunya dalam 1 klik tanpa mengetik URL GAS.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">7</div><div><strong>Kalender Agenda, Bar Bawah &amp; Jembatan Notif SIM Utama</strong><br>Akses seluruh menu admin dari <strong>bar bawah 5 slot</strong> (<em>Beranda, Data &amp; Foto, Cetak, Nominasi, Lainnya</em>). Agenda publik yang ditambah lewat kalender 2 kolom (bingkai warna mengalir) otomatis tampil di <strong>Kalender &amp; Gelembung WA</strong> halaman utama <strong>SIM Sekolah Pro</strong>.</div></div>',
           '  </div>',
           '  <div class="btn-row" style="margin-top:1rem;">',
           '    <button type="button" class="btn btn-primary" id="guide-copy-portal-url">Salin Link Portal Siswa Global</button>',
@@ -3585,7 +4022,7 @@ function renderPetunjukView() {
           '    <div class="guide-step-item"><div class="guide-num">2</div><div>Di menu atas Spreadsheet, klik <strong>Ekstensi &rarr; Apps Script</strong>, lalu hapus semua teks kode bawaan.</div></div>',
           '    <div class="guide-step-item"><div class="guide-num">3</div><div>Klik tombol <strong>Salin Kode Code.gs</strong> di bawah ini lalu tempel ke editor Apps Script, pastikan <code>DEFAULT_TOKEN</code> cocok dengan di Pengaturan Aplikasi (bawaan: <code>PIP-SMPN1-2026</code>), lalu Simpan.</div></div>',
           '    <div class="guide-step-item"><div class="guide-num">4</div><div>Klik <strong>Terapkan (Deploy) &rarr; Deployment Baru &rarr; Aplikasi Web (Web App)</strong>. Atur <em>Jalankan sebagai</em> = <strong>Saya (Me)</strong> dan <em>Yang memiliki akses</em> = <strong>Siapa saja (Anyone)</strong>, lalu klik Terapkan &amp; izinkan akses Google.</div></div>',
-          '    <div class="guide-step-item"><div class="guide-num">5</div><div>Salin <strong>URL Web App</strong> (berakhiran <code>/exec</code>), tempel ke menu <strong>Pengaturan &rarr; Pengaturan Cloud GAS Opsional</strong> untuk laptop operator, serta isi ke <code>gasWebhookUrl</code> di <code>src/seed-data.js</code> lalu jalankan <code>Deploy-Ke-GitHub.bat</code> agar HP seluruh siswa otomatis terhubung.</div></div>',
+          '    <div class="guide-step-item"><div class="guide-num">5</div><div><strong>Deploy Ulang &amp; Hubungkan Kedua Aplikasi (Aman Privasi)</strong><br>Salin <strong>URL Web App</strong> (berakhiran <code>/exec</code>), tempel ke menu <strong>Pengaturan &rarr; Cloud GAS</strong> di <em>28. LAPORAN PIP</em> (bila memperbarui kode lama, pilih <strong>Deploy &rarr; Manage deployments &rarr; Edit &rarr; New version</strong>). Klik <strong>Dorong ke Cloud</strong> di tab <strong>Impor, Backup &amp; Sync</strong> (membuat sheet <code>MasterPIP</code> ber-PIN &amp; endpoint <code>verifyStudent</code>), lalu klik <strong>Salin Link Setup</strong> dan buka di <code>sim-sekolah-pro/pip/index.html</code> (pertahankan <code>#setup=...</code>). <strong>Jangan</strong> menanam data 55 siswa atau URL GAS produksi ke repo GitHub publik.</div></div>',
           '  </div>',
           '  <div class="btn-row" style="margin-bottom:0.75rem;">',
           '    <button type="button" class="btn btn-emerald" id="guide-copy-gas-code">Salin Kode Code.gs</button>',
@@ -3971,7 +4408,19 @@ function renderPengaturanView() {
 
     await saveProfil(data);
     applyBrandLogosToShell();
-    initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+    mountPipWhatsappWidget();
+    initPipBottomDock({
+      onSelectTab: (tab) => setActiveTab(tab),
+      onOpenCalendar: () => jumpToPipCalendarDate(state.calendarState.selectedIso || getTodayIsoDate()),
+      onLogin: () => openOperatorLoginModal('dashboard'),
+      onLock: () => {
+        setOperatorUnlockedState(false);
+        showToast('Menu admin dikunci kembali ke Mode Aman Siswa.');
+        setActiveTab('dashboard');
+      },
+      isUnlockedFn: () => isOperatorUnlocked(),
+      getActiveTabFn: () => state.activeTab
+    });
 
     const profNow = getCache().profil || {};
     if (String(profNow.gasWebhookUrl || '').trim()) {
@@ -4037,7 +4486,7 @@ function renderPengaturanView() {
         const res = await pullPublicProfilFromGasCloud(gasUrl, gasToken);
         if (!res.ok) throw new Error('Belum ada data pengaturan tersimpan di Cloud / Code.gs belum diperbarui.');
         applyBrandLogosToShell();
-        initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+        mountPipWhatsappWidget();
         showToast('Pengaturan publik (Logo, Stempel, WA Tim & SK Tim) berhasil ditarik dari Cloud!');
         renderPengaturanView();
       } catch (err) {
@@ -4165,6 +4614,14 @@ function bindGlobalNavigation() {
     btnMoreMenu.setAttribute('aria-expanded', String(!isHidden));
   });
 
+  const themeBtn = document.getElementById('btn-theme-toggle');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', () => {
+      toggleThemeMode();
+      syncThemeCardUi();
+    });
+  }
+
   document.getElementById('btn-refresh-cache').addEventListener('click', async () => {
     await initDatabase(true);
     const prof = getCache().profil || {};
@@ -4174,7 +4631,7 @@ function bindGlobalNavigation() {
         pullPublicProfilFromGasCloud(prof.gasWebhookUrl, prof.gasToken)
       ]);
       applyBrandLogosToShell();
-      initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+      mountPipWhatsappWidget();
     }
     renderCurrentView();
     showToast('Data, logo, WA tim & agenda disinkronkan ulang.');
@@ -4376,6 +4833,21 @@ function setupServiceWorkerAndUpdates() {
     if (document.visibilityState === 'visible' && Date.now() - lastUpdateCheckAt > 300000) {
       checkForAppUpdate(false);
     }
+    if (document.visibilityState === 'visible' && isOperatorUnlocked() && getSessionAdminPin() && !masterSyncInFlight) {
+      const profVis = getCache().profil || {};
+      if (String(profVis.gasWebhookUrl || '').trim()) {
+        syncMasterTwoWayWithGasCloud({ force: false, updatedBy: 'Tim PIP' })
+          .then((syncRes) => {
+            if (syncRes && syncRes.direction === 'pulled') {
+              syncPublicPipNotifsBridge(getCache());
+              refreshWhatsappNotifications();
+              showToast(`Master PIP diperbarui otomatis (Rev #${syncRes.rev}).`);
+              renderCurrentView();
+            }
+          })
+          .catch(() => {});
+      }
+    }
   });
   window.addEventListener('online', () => {
     checkForAppUpdate(false);
@@ -4383,31 +4855,57 @@ function setupServiceWorkerAndUpdates() {
 }
 
 function maybeNotifyUpcomingAgendas(forceCheck = false) {
+  syncPublicPipNotifsBridge(getCache());
+  refreshWhatsappNotifications();
   const isStudentMode = !isOperatorUnlocked() || state.activeTab === 'lapor';
-  const list = getUpcomingAgendas({ includeTeamOnly: !isStudentMode, maxDaysAhead: 14 }).filter(
-    (a) => a.notifyActive !== false
-  );
-  if (!list.length) return;
-  const sig = list.map((a) => a.id + ':' + (a.updatedAt || '')).join('|');
+  const info = getPipNotificationsFromCache(getCache(), { includeTeamOnly: !isStudentMode, maxDaysAhead: 14 });
+  if (!info.items.length) return;
+  const sig = info.items.map((a) => a.id).join('|');
   try {
     if (!forceCheck && sessionStorage.getItem('simpip_agenda_notif_sig') === sig) return;
     sessionStorage.setItem('simpip_agenda_notif_sig', sig);
   } catch {}
-  const first = list[0];
-  const todayIso = getTodayIsoDate();
-  const prefix = first.tanggal === todayIso ? 'Agenda PIP HARI INI' : 'Jadwal PIP (' + first.tanggal + ')';
-  const extraCount = list.length > 1 ? ' (+' + (list.length - 1) + ' jadwal lainnya)' : '';
-  showToast(prefix + ': ' + first.judul + extraCount);
+  const first = info.unread[0] || info.items[0];
+  const prefix = first.countdownLabel ? first.countdownLabel + ' • ' + first.kindLabel : first.kindLabel;
+  const extraCount = info.unreadCount > 1 ? ' (+' + (info.unreadCount - 1) + ' info lain di gelembung WA)' : ' (Cek gelembung WA)';
+  showToast(prefix + ': ' + first.title + extraCount);
+  if (first.daysUntil === 0 || first.urgency === 'deadline') {
+    playPipNotifChime();
+  }
 }
 
 async function bootstrap() {
+  initThemeManager();
   const yearEl = document.getElementById('footer-year');
   if (yearEl) yearEl.textContent = String(new Date().getFullYear());
   bindGlobalNavigation();
   try {
     await initDatabase();
+    onMasterDataChanged(scheduleAutoPushMaster);
+    // Clear false localDirty flag caused by earlier pullPublicProfilFromGasCloud calls when no local data exists
+    const initMeta = getMasterSyncMeta();
+    const initLocalTotal = (getCache().penerima || []).length + (getCache().nominasi || []).length + (getCache().waliList || []).length;
+    if (initMeta.localDirty && initMeta.rev === 0 && initLocalTotal === 0) {
+      setMasterSyncMeta({ localDirty: false });
+    }
+    const setupRes = await absorbPipSetupFromHash();
+    if (setupRes && setupRes.absorbed) {
+      showToast('Koneksi Cloud GAS Tim PIP berhasil dipasang otomatis dari Link Setup!');
+    }
     applyBrandLogosToShell();
-    initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+    mountPipWhatsappWidget();
+    initPipBottomDock({
+      onSelectTab: (tab) => setActiveTab(tab),
+      onOpenCalendar: () => jumpToPipCalendarDate(state.calendarState.selectedIso || getTodayIsoDate()),
+      onLogin: () => openOperatorLoginModal('dashboard'),
+      onLock: () => {
+        setOperatorUnlockedState(false);
+        showToast('Menu admin dikunci kembali ke Mode Aman Siswa.');
+        setActiveTab('dashboard');
+      },
+      isUnlockedFn: () => isOperatorUnlocked(),
+      getActiveTabFn: () => state.activeTab
+    });
     const params = new URLSearchParams(window.location.search);
     const modeParam = params.get('mode');
     const nisnParam = params.get('nisn');
@@ -4439,19 +4937,26 @@ async function bootstrap() {
 
     const prof = getCache().profil || {};
     if (String(prof.gasWebhookUrl || '').trim()) {
-      Promise.allSettled([
+      const initPulls = [
         pullAgendasFromGasCloud(prof.gasWebhookUrl, prof.gasToken),
         pullPublicProfilFromGasCloud(prof.gasWebhookUrl, prof.gasToken)
-      ])
+      ];
+      if (unlocked && getSessionAdminPin()) {
+        initPulls.push(syncMasterTwoWayWithGasCloud({ force: false, updatedBy: 'Tim PIP' }));
+      }
+      Promise.allSettled(initPulls)
         .then((results) => {
           const agOk = results[0] && results[0].status === 'fulfilled' && results[0].value && results[0].value.ok;
           const pubOk = results[1] && results[1].status === 'fulfilled' && results[1].value && results[1].value.ok;
+          const masterRes = results[2] && results[2].status === 'fulfilled' ? results[2].value : null;
           if (pubOk) {
             applyBrandLogosToShell();
-            initFloatingWhatsappWidget(document.getElementById('wa-float-root'), () => getCache().profil);
+            mountPipWhatsappWidget();
           }
-          if (agOk || pubOk) {
-            if (state.activeTab === 'dashboard' || state.activeTab === 'lapor' || state.activeTab === 'pengaturan') {
+          if (agOk || pubOk || (masterRes && (masterRes.direction === 'pulled' || masterRes.direction === 'pushed'))) {
+            syncPublicPipNotifsBridge(getCache());
+            refreshWhatsappNotifications();
+            if (state.activeTab === 'dashboard' || state.activeTab === 'lapor' || state.activeTab === 'pengaturan' || state.activeTab === 'siswa' || state.activeTab === 'nominasi' || state.activeTab === 'wali') {
               renderCurrentView();
             }
             maybeNotifyUpcomingAgendas(false);

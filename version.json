@@ -1,5 +1,5 @@
 {
-  "version": "1.8.4",
-  "releasedAt": "2026-12-21",
-  "notes": "Memisahkan tombol Ambil dari Galeri (tanpa capture) dan Kamera pada unggah 4 foto laporan & berkas pendukung agar pengguna HP dapat memilih foto dari galeri dengan lancar, serta mempercepat pembacaan gambar."
+  "version": "1.12.0",
+  "releasedAt": "2026-12-27",
+  "notes": "Hero Typing + Gradient Text Effect, Linear Magic Border, Dark/Light Mode Toggle, Editorial Font Mix 2 kolom, Avatar Initials Generator real-time, klik tanggal langsung tambah Agenda/Pengumuman, Bottom Dock 5 slot multi-device, serta konfigurasi auto-deploy GitHub & Vercel."
 }

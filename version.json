@@ -1,5 +1,5 @@
 {
-  "version": "1.12.2",
+  "version": "1.12.3",
   "releasedAt": "2026-12-27",
-  "notes": "Peningkatan Lencana Mitra Berjalan: menempatkan lencana mitra tepat di atas panel Agenda & Pengumuman Dashboard, menambahkan animasi garis warna berjalan yang besar di pangkal dan berangsur mengecil di belakang setiap lencana mitra, serta menyempurnakan kontras ikon/filter tema gelap."
+  "notes": "Link Resmi & Garis Cahaya Mengitari Lencana Mitra: setiap lencana mitra kini dapat diklik langsung menuju halaman resminya (Profil Sekolah Kemendikdasmen NPSN 20502646, Dispendik Mojokerto, Tabungan BRI SimPel, Puslapdik Kemendikdasmen, SIPINTAR PIP, dan Panduan Verifikasi Tim PIP) serta dilengkapi garis gradien cahaya warna-warni yang berputar mengitari setiap kartu mitra."
 }

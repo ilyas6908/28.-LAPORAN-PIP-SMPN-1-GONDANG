@@ -108,7 +108,7 @@ import {
   toggleThemeMode
 } from './widgets.js';
 
-const APP_VERSION = '1.12.2';
+const APP_VERSION = '1.12.3';
 
 let masterSyncTimer = null;
 let masterSyncInFlight = false;
@@ -336,7 +336,7 @@ function applyBrandLogosToShell() {
     brandImg.src = profil.logoSekolahDataUrl || './assets/img/logo-smpn1.png';
   }
   const sliderRoot = document.getElementById('partner-slider-root');
-  if (sliderRoot) renderPartnerLogoSlider(sliderRoot, profil);
+  if (sliderRoot) renderPartnerLogoSlider(sliderRoot, profil, { onOpenTab: (tab) => setActiveTab(tab) });
 }
 
 const ADMIN_ONLY_TABS = new Set([
@@ -950,7 +950,9 @@ function renderDashboardView() {
     bottomSectionsHtml
   ].join('');
 
-  renderPartnerLogoSlider(document.getElementById('partner-slider-root'), profil);
+  renderPartnerLogoSlider(document.getElementById('partner-slider-root'), profil, {
+    onOpenTab: (tab) => setActiveTab(tab)
+  });
 
   startHeroTypingLoop(document.getElementById('hero-typing-text'), [
     'Cetak Presisi A4 & F4 Siap Jilid',

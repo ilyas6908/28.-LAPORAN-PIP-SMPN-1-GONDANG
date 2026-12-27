@@ -985,88 +985,130 @@ export function mountCalendarGridWidget({
 }
 
 /**
- * Renders the seamless horizontal Infinite Logo Slider with soft left/right gradient fade
- * and CSS marquee animation that pauses on cursor hover.
+ * Renders the seamless horizontal Infinite Logo Slider with soft left/right gradient fade,
+ * CSS marquee animation that pauses on cursor hover, glowing perimeter borders, and clickable partner links.
  */
-export function renderPartnerLogoSlider(containerEl, profil = {}) {
+export function renderPartnerLogoSlider(containerEl, profil = {}, opts = {}) {
   if (!containerEl) return;
   const schoolName = profil.nomenklatur || 'SMPN 1 GONDANG';
   const bankName = profil.namaBankUker || 'BRI UNIT GONDANG';
+  const npsn = String(profil.npsn || '20502646').trim() || '20502646';
   const logoSmpSrc = profil.logoSekolahDataUrl || './assets/img/logo-smpn1.png';
   const logoKabSrc = profil.logoKabDataUrl || './assets/img/logo-mojokerto.png';
+  const rawWebsite = String(profil.website || '').trim();
+  const useCustomWebsite =
+    /^https?:\/\//i.test(rawWebsite) &&
+    !/sekolah\.mojokertokab\.go\.id/i.test(rawWebsite);
+  const schoolUrl = useCustomWebsite
+    ? rawWebsite
+    : 'https://sekolah.data.kemendikdasmen.go.id/pencarian/' + encodeURIComponent(npsn);
+
+  const extArrowSvg =
+    '<svg class="partner-link-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">' +
+    '<path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>';
 
   const partners = [
     {
       name: schoolName,
       role: 'Satuan Pendidikan Pelaksana',
+      url: schoolUrl,
+      title: 'Buka Profil Resmi ' + schoolName + ' di Kemendikdasmen',
       isImg: true,
       visual: '<img src="' + logoSmpSrc + '" alt="Logo Sekolah">'
     },
     {
       name: 'Pemkab Mojokerto',
       role: 'Dinas Pendidikan Daerah',
+      url: 'https://dispendik.mojokertokab.go.id/',
+      title: 'Buka Portal Resmi Dinas Pendidikan Kabupaten Mojokerto',
       isImg: true,
       visual: '<img src="' + logoKabSrc + '" alt="Logo Pemerintah Daerah">'
     },
     {
       name: bankName,
       role: 'Bank Penyalur SimPel PIP',
+      url: 'https://bri.co.id/web/guest/tabungan-bri-simple',
+      title: 'Buka Halaman Resmi Tabungan BRI SimPel (Bank BRI)',
       isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 21h18"/><path d="M3 10h18"/><path d="M5 6l7-3 7 3"/><path d="M4 10v11"/><path d="M20 10v11"/><path d="M8 14v3"/><path d="M12 14v3"/><path d="M16 14v3"/></svg>'
     },
     {
       name: 'Puslapdik Kemendikdasmen',
       role: 'Program Indonesia Pintar',
+      url: 'https://puslapdik.kemendikdasmen.go.id/',
+      title: 'Buka Portal Resmi Puslapdik Kemendikdasmen',
       isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>'
     },
     {
       name: 'SIPINTAR PIP',
       role: 'Sinkronisasi Data Nasional',
+      url: 'https://pip.kemendikdasmen.go.id/home_v1',
+      title: 'Buka Portal Resmi SIPINTAR Cek Penerima PIP Kemendikdasmen',
       isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>'
     },
     {
       name: 'Tim PIP & GNOTA Mandiri',
       role: 'Verifikasi & Anti-Monev',
+      url: '#petunjuk',
+      tabTarget: 'petunjuk',
+      title: 'Buka Halaman Panduan Verifikasi & Tata Kelola Tim PIP Sekolah',
       isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>'
     }
   ];
 
-  const buildItemsHtml = () =>
+  const buildItemsHtml = (isDuplicate = false) =>
     partners
-      .map(
-        (p, idx) =>
+      .map((p, idx) => {
+        const isInternal = Boolean(p.tabTarget);
+        const linkAttrs = isInternal
+          ? 'href="' + esc(p.url) + '" data-partner-tab="' + esc(p.tabTarget) + '"'
+          : 'href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer"';
+        const tabIdxAttr = isDuplicate ? ' tabindex="-1"' : '';
+        return (
           '<div class="partner-flow-unit">' +
-          '  <div class="partner-logo-item">' +
+          '  <a class="partner-logo-item partner-ring-' + ((idx % 4) + 1) + '" ' + linkAttrs + tabIdxAttr + ' title="' + esc(p.title) + '">' +
           '    <div class="partner-logo-mark' + (p.isImg ? ' is-img' : '') + '">' + p.visual + '</div>' +
           '    <div class="partner-logo-meta">' +
-          '      <strong>' + esc(p.name) + '</strong>' +
+          '      <strong>' + esc(p.name) + extArrowSvg + '</strong>' +
           '      <span>' + esc(p.role) + '</span>' +
           '    </div>' +
-          '  </div>' +
+          '  </a>' +
           '  <div class="partner-trail-connector partner-trail-' + ((idx % 4) + 1) + '" aria-hidden="true">' +
           '    <span class="partner-trail-beam"></span>' +
           '    <span class="partner-trail-spark"></span>' +
           '  </div>' +
           '</div>'
-      )
+        );
+      })
       .join('');
-
-  const singleSet = buildItemsHtml();
 
   containerEl.innerHTML = [
     '<div class="partner-slider-inner">',
-    '  <div class="partner-slider-label">Mitra Instansi, Bank Penyalur &amp; Ekosistem Layanan PIP</div>',
+    '  <div class="partner-slider-label">Mitra Instansi, Bank Penyalur &amp; Ekosistem Layanan PIP &bull; Klik Lencana untuk Kunjungi Halaman</div>',
     '  <div class="logo-marquee-viewport" aria-label="Slider Logo Mitra PIP SMPN 1 Gondang">',
     '    <div class="logo-marquee-track">',
-    '      <div class="logo-marquee-group">', singleSet, '</div>',
-    '      <div class="logo-marquee-group" aria-hidden="true">', singleSet, '</div>',
+    '      <div class="logo-marquee-group">', buildItemsHtml(false), '</div>',
+    '      <div class="logo-marquee-group" aria-hidden="true">', buildItemsHtml(true), '</div>',
     '    </div>',
     '  </div>',
     '</div>'
   ].join('');
+
+  containerEl.querySelectorAll('a[data-partner-tab]').forEach((anchor) => {
+    anchor.addEventListener('click', (e) => {
+      const targetTab = anchor.dataset.partnerTab;
+      if (!targetTab) return;
+      e.preventDefault();
+      if (typeof opts.onOpenTab === 'function') {
+        opts.onOpenTab(targetTab);
+      } else {
+        window.location.hash = '#' + targetTab;
+      }
+    });
+  });
 }
 
 /**

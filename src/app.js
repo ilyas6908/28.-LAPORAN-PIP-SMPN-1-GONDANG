@@ -108,7 +108,7 @@ import {
   toggleThemeMode
 } from './widgets.js';
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.12.1';
 
 let masterSyncTimer = null;
 let masterSyncInFlight = false;
@@ -4412,6 +4412,7 @@ function renderPengaturanView() {
     initPipBottomDock({
       onSelectTab: (tab) => setActiveTab(tab),
       onOpenCalendar: () => jumpToPipCalendarDate(state.calendarState.selectedIso || getTodayIsoDate()),
+      onInstall: () => triggerInstallAppFlow(),
       onLogin: () => openOperatorLoginModal('dashboard'),
       onLock: () => {
         setOperatorUnlockedState(false);
@@ -4586,6 +4587,93 @@ function renderPengaturanView() {
 // BOOTSTRAP, NAVIGATION, PWA & SERVICE WORKER
 // =========================================================================
 
+function detectPwaPlatformInfo() {
+  const ua = navigator.userAgent || '';
+  const isStandalone = Boolean(
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true
+  );
+  const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isIPhone = /iPhone|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isMac = /Macintosh|Mac OS X/i.test(ua) && !isIPad;
+  const isInAppWebView = /WhatsApp|Instagram|FBAN|FBAV|Line/i.test(ua);
+  let deviceLabel = 'PC / Laptop (Windows)';
+  if (isIPhone) deviceLabel = 'iPhone (iOS)';
+  else if (isIPad) deviceLabel = 'iPad (iPadOS)';
+  else if (isAndroid) deviceLabel = 'HP / Tablet Android';
+  else if (isMac) deviceLabel = 'Mac / MacBook (macOS)';
+  return { isStandalone, isIPad, isIPhone, isAndroid, isMac, isInAppWebView, deviceLabel };
+}
+
+function openPwaInstallGuideModal() {
+  const info = detectPwaPlatformInfo();
+  const appUrl = window.location.origin + window.location.pathname;
+  const isAppleTouch = info.isIPhone || info.isIPad;
+  openModal([
+    '<div class="modal-card" style="max-width:620px;">',
+    '  <div class="modal-header">',
+    '    <div><h2>Pasang Aplikasi SIM-PIP (Multi-Device PWA)</h2><small>Perangkat terdeteksi: <strong>', esc(info.deviceLabel), '</strong></small></div>',
+    '    <button type="button" class="btn btn-sm" id="pwa-guide-close">Tutup</button>',
+    '  </div>',
+    '  <div class="modal-body">',
+    info.isStandalone
+      ? '<div class="alert alert-ok" style="margin-bottom:0.75rem;"><strong>Aplikasi Sudah Terinstal!</strong> Anda sedang membuka SIM-PIP sebagai aplikasi terpasang di perangkat ini.</div>'
+      : '',
+    info.isInAppWebView
+      ? '<div class="alert alert-warn" style="margin-bottom:0.75rem;"><strong>Penting (Buka di Browser Utama):</strong> Sepertinya Anda membuka tautan di dalam aplikasi chat (WhatsApp). Ketuk menu titik tiga &rarr; <strong>Buka di Chrome / Safari</strong> terlebih dahulu agar opsi <em>Install App</em> muncul.</div>'
+      : '',
+    '    <div class="guide-step-list">',
+    '      <div class="guide-step-item" style="', info.isAndroid ? 'border:2px solid #059669; border-radius:12px; padding:0.7rem;' : '', '"><div class="guide-num">1</div><div><strong>HP &amp; Tablet Android (Chrome / Edge / Samsung Internet)</strong><br>Ketuk ikon titik tiga (&#8942;) kanan atas &rarr; pilih <strong>Tambahkan ke Layar Utama / Install App</strong> &rarr; konfirmasi <strong>Install</strong>.</div></div>',
+    '      <div class="guide-step-item" style="', isAppleTouch ? 'border:2px solid #059669; border-radius:12px; padding:0.7rem;' : '', '"><div class="guide-num">2</div><div><strong>iPhone (iOS) &amp; iPad (iPadOS) &mdash; Wajib Safari</strong><br>Buka tautan ini di <strong>Safari</strong> &rarr; ketuk ikon <strong>Bagikan (Share, kotak panah ke atas)</strong> &rarr; geser ke bawah &rarr; pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong> &rarr; ketuk <strong>Tambah</strong>.</div></div>',
+    '      <div class="guide-step-item" style="', (!info.isAndroid && !isAppleTouch && !info.isMac) ? 'border:2px solid #059669; border-radius:12px; padding:0.7rem;' : '', '"><div class="guide-num">3</div><div><strong>PC / Laptop Windows (Chrome / Microsoft Edge)</strong><br>Klik ikon <strong>Install / Layar Berpanah</strong> di ujung kanan kotak alamat browser (atau menu <code>&#8942;</code> &rarr; <em>Save and share / Apps &rarr; Install SIM-PIP</em>).</div></div>',
+    '      <div class="guide-step-item" style="', info.isMac ? 'border:2px solid #059669; border-radius:12px; padding:0.7rem;' : '', '"><div class="guide-num">4</div><div><strong>Mac / MacBook (Safari macOS / Chrome / Edge)</strong><br>Di <strong>Safari</strong>: klik menu <strong>File &rarr; Add to Dock...</strong> (atau tombol Share &rarr; Add to Dock). Di <strong>Chrome/Edge</strong>: klik ikon Install di ujung kanan address bar.</div></div>',
+    '    </div>',
+    '  </div>',
+    '  <div class="modal-footer">',
+    '    <button type="button" class="btn btn-primary" id="pwa-guide-copy">Salin Link Aplikasi</button>',
+    '    <button type="button" class="btn btn-emerald" id="pwa-guide-ok">Mengerti</button>',
+    '  </div>',
+    '</div>'
+  ].join(''));
+  const closeFn = () => closeModal();
+  const c1 = document.getElementById('pwa-guide-close');
+  const c2 = document.getElementById('pwa-guide-ok');
+  const cp = document.getElementById('pwa-guide-copy');
+  if (c1) c1.addEventListener('click', closeFn);
+  if (c2) c2.addEventListener('click', closeFn);
+  if (cp) {
+    cp.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(appUrl);
+        showToast('Link aplikasi disalin! Tempel ke Safari/Chrome untuk instalasi.');
+      } catch {
+        window.prompt('Salin tautan aplikasi berikut:', appUrl);
+      }
+    });
+  }
+}
+
+async function triggerInstallAppFlow() {
+  const info = detectPwaPlatformInfo();
+  if (info.isStandalone) {
+    openPwaInstallGuideModal();
+    return;
+  }
+  if (state.deferredInstallPrompt) {
+    state.deferredInstallPrompt.prompt();
+    const choice = await state.deferredInstallPrompt.userChoice;
+    state.deferredInstallPrompt = null;
+    if (choice && choice.outcome === 'accepted') {
+      showToast('Aplikasi SIM-PIP berhasil dipasang ke perangkat Anda!');
+      if (btnInstallPwa) btnInstallPwa.classList.add('hidden');
+      return;
+    }
+    return;
+  }
+  openPwaInstallGuideModal();
+}
+
 function bindGlobalNavigation() {
   document.getElementById('btn-brand-home').addEventListener('click', () => {
     setActiveTab('dashboard');
@@ -4638,25 +4726,26 @@ function bindGlobalNavigation() {
     maybeNotifyUpcomingAgendas(true);
   });
 
+  const pwaInfo = detectPwaPlatformInfo();
+  if (btnInstallPwa && pwaInfo.isStandalone) {
+    btnInstallPwa.classList.add('hidden');
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    btnInstallPwa.classList.remove('hidden');
+    if (btnInstallPwa) btnInstallPwa.classList.remove('hidden');
   });
 
-  btnInstallPwa.addEventListener('click', async () => {
-    if (!state.deferredInstallPrompt) {
-      setActiveTab('pengaturan');
-      return;
-    }
-    state.deferredInstallPrompt.prompt();
-    const choice = await state.deferredInstallPrompt.userChoice;
-    if (choice.outcome === 'accepted') {
-      showToast('Aplikasi SIM-PIP berhasil dipasang ke perangkat Anda!');
-      btnInstallPwa.classList.add('hidden');
-    }
+  window.addEventListener('appinstalled', () => {
     state.deferredInstallPrompt = null;
+    if (btnInstallPwa) btnInstallPwa.classList.add('hidden');
+    showToast('SIM-PIP telah terpasang di layar utama / desktop Anda!');
   });
+
+  if (btnInstallPwa) {
+    btnInstallPwa.addEventListener('click', () => triggerInstallAppFlow());
+  }
 
   setupServiceWorkerAndUpdates();
 }
@@ -4897,6 +4986,7 @@ async function bootstrap() {
     initPipBottomDock({
       onSelectTab: (tab) => setActiveTab(tab),
       onOpenCalendar: () => jumpToPipCalendarDate(state.calendarState.selectedIso || getTodayIsoDate()),
+      onInstall: () => triggerInstallAppFlow(),
       onLogin: () => openOperatorLoginModal('dashboard'),
       onLock: () => {
         setOperatorUnlockedState(false);

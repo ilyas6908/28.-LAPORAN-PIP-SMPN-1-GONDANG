@@ -6,12 +6,14 @@
   <title>SIM-PIP SMPN 1 Gondang — Aplikasi Laporan & Administrasi PIP</title>
   <meta name="description" content="Aplikasi Laporan PIP Terpadu SMPN 1 Gondang: Surat Keterangan, Surat Pemberitahuan Ortu, Penggunaan Dana, Foto & Berkas Pendukung 1 Halaman, SK Nominasi, Cetak Presisi A4/F4, DOCX/PDF/Excel.">
   <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Laporan PIP">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png">
-  <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="./assets/icons/icon-512.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="./src/styles.css">
 </head>
 <body>
@@ -63,7 +65,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
             <span>Kunci Admin</span>
           </button>
-          <button id="btn-install-pwa" class="btn-install hidden" title="Pasang aplikasi di HP atau Komputer">
+          <button id="btn-install-pwa" class="btn-install" type="button" title="Pasang aplikasi di HP, Tablet, iOS, Mac, atau PC">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Install App</span>
           </button>
@@ -124,7 +126,7 @@
       <div class="app-footer-inner">
         <span><strong>SIM-PIP SMPN 1 Gondang</strong> by <strong>Ilyas Auliya Alqarany</strong> &copy; @<span id="footer-year"></span></span>
         <span class="app-footer-sub">
-          <span id="app-version-label">v1.12.0</span> &bull; Offline PWA, GitHub &amp; Vercel Ready
+          <span id="app-version-label">v1.12.1</span> &bull; Offline PWA, GitHub &amp; Vercel Ready
           <button type="button" class="btn-link-inline" id="btn-check-update" title="Periksa pembaruan versi aplikasi terbaru">Cek Pembaruan</button>
         </span>
       </div>

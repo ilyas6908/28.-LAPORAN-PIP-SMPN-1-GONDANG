@@ -1347,6 +1347,7 @@ const DOCK_ICONS = {
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+  install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>'
 };
 
@@ -1356,7 +1357,7 @@ export function syncPipBottomDockActive(activeTab, isUnlocked) {
   }
 }
 
-export function initPipBottomDock({ onSelectTab, onOpenCalendar, onLogin, onLock, isUnlockedFn, getActiveTabFn } = {}) {
+export function initPipBottomDock({ onSelectTab, onOpenCalendar, onLogin, onLock, onInstall, isUnlockedFn, getActiveTabFn } = {}) {
   let dockEl = document.getElementById('pip-dock-bar');
   if (!dockEl) {
     dockEl = document.createElement('nav');
@@ -1411,11 +1412,13 @@ export function initPipBottomDock({ onSelectTab, onOpenCalendar, onLogin, onLock
           { tab: 'sync', ico: 'sync', title: 'Impor & Sync 2 Arah', desc: 'MasterPIP Cloud, Backup JSON/ZIP & Excel' },
           { tab: 'pengaturan', ico: 'gear', title: 'Pengaturan & Cloud GAS', desc: 'Kop, WA Tim PIP, PIN & Link Setup' },
           { tab: 'petunjuk', ico: 'help', title: 'Petunjuk Aplikasi', desc: 'Panduan Siswa, Operator & Server GAS' },
+          { action: 'install', ico: 'install', title: 'Install / Pasang App', desc: 'Pasang di HP, Tablet, iOS, iPad, Mac & PC' },
           { action: 'lock', ico: 'lock', title: 'Kunci Menu Admin', desc: 'Kembali ke Mode Aman Siswa', danger: true }
         ]
       : [
           { action: 'calendar', ico: 'calendar', title: 'Kalender Agenda PIP', desc: 'Jadwal pencairan, aktivasi & hitung mundur' },
           { tab: 'petunjuk', ico: 'help', title: 'Petunjuk Pengisian', desc: 'Cara foto & isi laporan PIP dengan benar' },
+          { action: 'install', ico: 'install', title: 'Install / Pasang App', desc: 'Pasang di HP Android, iOS, iPad, Mac & PC' },
           { action: 'login', ico: 'lock', title: 'Login Tim PIP (PIN)', desc: 'Buka menu admin, cetak & sinkron 2 arah' }
         ];
 
@@ -1457,6 +1460,7 @@ export function initPipBottomDock({ onSelectTab, onOpenCalendar, onLogin, onLock
         const act = b.dataset.pipDrawerAct;
         closeDrawer();
         if (act === 'calendar' && onOpenCalendar) onOpenCalendar();
+        else if (act === 'install' && onInstall) onInstall();
         else if (act === 'login' && onLogin) onLogin();
         else if (act === 'lock' && onLock) onLock();
       });

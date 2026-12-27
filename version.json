@@ -1,5 +1,5 @@
 {
-  "version": "1.12.1",
+  "version": "1.12.2",
   "releasedAt": "2026-12-27",
-  "notes": "Perbaikan PWA Multi-Device: memperbaiki filter .vercelignore agar ./assets/img/stempel-ttd.png termuat 200 OK di Service Worker, memisahkan ikon maskable vs any di manifest.webmanifest, serta membuka panduan Install App cerdas untuk HP Android, iOS Safari, iPadOS, Mac, dan Windows PC tanpa perlu PIN."
+  "notes": "Peningkatan Lencana Mitra Berjalan: menempatkan lencana mitra tepat di atas panel Agenda & Pengumuman Dashboard, menambahkan animasi garis warna berjalan yang besar di pangkal dan berangsur mengecil di belakang setiap lencana mitra, serta menyempurnakan kontras ikon/filter tema gelap."
 }

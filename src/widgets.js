@@ -999,31 +999,37 @@ export function renderPartnerLogoSlider(containerEl, profil = {}) {
     {
       name: schoolName,
       role: 'Satuan Pendidikan Pelaksana',
+      isImg: true,
       visual: '<img src="' + logoSmpSrc + '" alt="Logo Sekolah">'
     },
     {
       name: 'Pemkab Mojokerto',
       role: 'Dinas Pendidikan Daerah',
+      isImg: true,
       visual: '<img src="' + logoKabSrc + '" alt="Logo Pemerintah Daerah">'
     },
     {
       name: bankName,
       role: 'Bank Penyalur SimPel PIP',
+      isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 21h18"/><path d="M3 10h18"/><path d="M5 6l7-3 7 3"/><path d="M4 10v11"/><path d="M20 10v11"/><path d="M8 14v3"/><path d="M12 14v3"/><path d="M16 14v3"/></svg>'
     },
     {
       name: 'Puslapdik Kemendikdasmen',
       role: 'Program Indonesia Pintar',
+      isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>'
     },
     {
       name: 'SIPINTAR PIP',
       role: 'Sinkronisasi Data Nasional',
+      isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>'
     },
     {
       name: 'Tim PIP & GNOTA Mandiri',
       role: 'Verifikasi & Anti-Monev',
+      isImg: false,
       visual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>'
     }
   ];
@@ -1031,12 +1037,18 @@ export function renderPartnerLogoSlider(containerEl, profil = {}) {
   const buildItemsHtml = () =>
     partners
       .map(
-        (p) =>
-          '<div class="partner-logo-item">' +
-          '  <div class="partner-logo-mark">' + p.visual + '</div>' +
-          '  <div class="partner-logo-meta">' +
-          '    <strong>' + esc(p.name) + '</strong>' +
-          '    <span>' + esc(p.role) + '</span>' +
+        (p, idx) =>
+          '<div class="partner-flow-unit">' +
+          '  <div class="partner-logo-item">' +
+          '    <div class="partner-logo-mark' + (p.isImg ? ' is-img' : '') + '">' + p.visual + '</div>' +
+          '    <div class="partner-logo-meta">' +
+          '      <strong>' + esc(p.name) + '</strong>' +
+          '      <span>' + esc(p.role) + '</span>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="partner-trail-connector partner-trail-' + ((idx % 4) + 1) + '" aria-hidden="true">' +
+          '    <span class="partner-trail-beam"></span>' +
+          '    <span class="partner-trail-spark"></span>' +
           '  </div>' +
           '</div>'
       )

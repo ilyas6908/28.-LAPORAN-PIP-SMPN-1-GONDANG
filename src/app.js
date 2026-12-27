@@ -108,7 +108,7 @@ import {
   toggleThemeMode
 } from './widgets.js';
 
-const APP_VERSION = '1.12.1';
+const APP_VERSION = '1.12.2';
 
 let masterSyncTimer = null;
 let masterSyncInFlight = false;
@@ -935,6 +935,8 @@ function renderDashboardView() {
     '  </div>',
     '</div>',
 
+    '<section id="partner-slider-root" class="partner-slider-section partner-slider-dash no-print" aria-label="Mitra Layanan PIP"></section>',
+
     '<div class="agenda-red-frame">',
     '  <div class="agenda-red-head">',
     '    <h2 class="agenda-red-title">&#128197; Agenda &amp; Pengumuman Penting Kegiatan PIP Sekolah</h2>',
@@ -947,6 +949,8 @@ function renderDashboardView() {
     modernShowcaseHtml,
     bottomSectionsHtml
   ].join('');
+
+  renderPartnerLogoSlider(document.getElementById('partner-slider-root'), profil);
 
   startHeroTypingLoop(document.getElementById('hero-typing-text'), [
     'Cetak Presisi A4 & F4 Siap Jilid',

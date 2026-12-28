@@ -1,5 +1,5 @@
 {
-  "version": "1.12.3",
-  "releasedAt": "2026-12-27",
-  "notes": "Link Resmi & Garis Cahaya Mengitari Lencana Mitra: setiap lencana mitra kini dapat diklik langsung menuju halaman resminya (Profil Sekolah Kemendikdasmen NPSN 20502646, Dispendik Mojokerto, Tabungan BRI SimPel, Puslapdik Kemendikdasmen, SIPINTAR PIP, dan Panduan Verifikasi Tim PIP) serta dilengkapi garis gradien cahaya warna-warni yang berputar mengitari setiap kartu mitra."
+  "version": "1.12.4",
+  "releasedAt": "2026-12-28",
+  "notes": "Infinite Logo Slider Mitra PIP dilengkapi efek sinar meledak-ledak cantik (starburst & kilau bintang), tepi cahaya berputar, hover pause, serta link resmi langsung ke halaman web masing-masing mitra (Profil Sekolah Kemendikdasmen, Dispendik Mojokerto, Tabungan BRI SimPel, Puslapdik Kemendikdasmen, SIPINTAR PIP, dan Panduan Verifikasi Tim PIP)."
 }

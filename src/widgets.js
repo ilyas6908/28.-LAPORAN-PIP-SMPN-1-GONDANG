@@ -1085,9 +1085,25 @@ export function renderPartnerLogoSlider(containerEl, profil = {}, opts = {}) {
       })
       .join('');
 
+  const burstLayerHtml = [
+    '<div class="partner-burst-layer" aria-hidden="true">',
+    '  <span class="burst-node burst-n1"></span>',
+    '  <span class="burst-node burst-n2"></span>',
+    '  <span class="burst-node burst-n3"></span>',
+    '  <span class="burst-node burst-n4"></span>',
+    '  <span class="burst-spark bs-1"></span>',
+    '  <span class="burst-spark bs-2"></span>',
+    '  <span class="burst-spark bs-3"></span>',
+    '  <span class="burst-spark bs-4"></span>',
+    '  <span class="burst-spark bs-5"></span>',
+    '  <span class="burst-spark bs-6"></span>',
+    '</div>'
+  ].join('');
+
   containerEl.innerHTML = [
+    burstLayerHtml,
     '<div class="partner-slider-inner">',
-    '  <div class="partner-slider-label">Mitra Instansi, Bank Penyalur &amp; Ekosistem Layanan PIP &bull; Klik Lencana untuk Kunjungi Halaman</div>',
+    '  <div class="partner-slider-label">&#10024; Mitra Instansi, Bank Penyalur &amp; Ekosistem Layanan PIP &bull; Klik Lencana untuk Kunjungi Halaman</div>',
     '  <div class="logo-marquee-viewport" aria-label="Slider Logo Mitra PIP SMPN 1 Gondang">',
     '    <div class="logo-marquee-track">',
     '      <div class="logo-marquee-group">', buildItemsHtml(false), '</div>',

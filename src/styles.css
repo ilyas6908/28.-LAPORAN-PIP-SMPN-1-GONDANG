@@ -1754,14 +1754,146 @@ body:not(.portal-student-mode) #btn-operator-login {
   padding: 0.9rem 1rem 1rem;
 }
 .partner-slider-dash {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   border-radius: 16px;
-  border: 1px solid var(--border-soft);
-  padding: 0.85rem 1rem 0.95rem;
+  border: 1.5px solid rgba(20, 184, 166, 0.28);
+  background:
+    radial-gradient(circle at 12% 20%, rgba(6, 182, 212, 0.08), transparent 42%),
+    radial-gradient(circle at 88% 80%, rgba(168, 85, 247, 0.08), transparent 45%),
+    var(--surface);
+  padding: 0.9rem 1rem 1.02rem;
   margin-bottom: 1.05rem;
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(255, 255, 255, 0.5) inset;
+}
+
+.partner-slider-dash::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  padding: 1.6px;
+  background: conic-gradient(
+    from var(--pip-beam-angle),
+    rgba(6, 182, 212, 0.55) 0deg,
+    rgba(16, 185, 129, 0.45) 75deg,
+    rgba(59, 130, 246, 0.45) 145deg,
+    rgba(139, 92, 246, 0.55) 215deg,
+    rgba(236, 72, 153, 0.5) 285deg,
+    rgba(245, 158, 11, 0.5) 330deg,
+    rgba(6, 182, 212, 0.55) 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: pipBeamSpin 7s linear infinite;
+  z-index: 3;
+}
+
+/* Layer Sinar Meledak-Ledak Cantik (GPU-accelerated CSS starburst & sparkles) */
+.partner-burst-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.burst-node {
+  position: absolute;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.15);
+  will-change: transform, opacity;
+  filter: blur(0.4px);
+  animation: pipStarburstPop 4.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.burst-node::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    currentColor 0deg 8deg,
+    transparent 8deg 30deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 10%, #000 32%, rgba(0,0,0,0.45) 58%, transparent 72%);
+  mask-image: radial-gradient(circle, transparent 10%, #000 32%, rgba(0,0,0,0.45) 58%, transparent 72%);
+}
+
+.burst-node::after {
+  content: "";
+  position: absolute;
+  inset: 28%;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  box-shadow: 0 0 18px currentColor;
+}
+
+.burst-n1 { left: 10%; top: 52%; color: rgba(6, 182, 212, 0.55); animation-duration: 3.9s; animation-delay: 0s; }
+.burst-n2 { left: 36%; top: 24%; color: rgba(236, 72, 153, 0.5); animation-duration: 4.6s; animation-delay: -1.4s; }
+.burst-n3 { left: 66%; top: 76%; color: rgba(139, 92, 246, 0.52); animation-duration: 4.3s; animation-delay: -2.6s; }
+.burst-n4 { left: 90%; top: 38%; color: rgba(245, 158, 11, 0.52); animation-duration: 5.0s; animation-delay: -3.2s; }
+
+.burst-spark {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%) scale(0.2) rotate(0deg);
+  opacity: 0;
+  background: currentColor;
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+  filter: drop-shadow(0 0 6px currentColor);
+  animation: pipSparkTwinkle 2.8s ease-in-out infinite;
+}
+
+.bs-1 { left: 7%;  top: 22%; color: #06b6d4; animation-delay: 0.2s; }
+.bs-2 { left: 24%; top: 82%; color: #10b981; animation-delay: -0.9s; width: 11px; height: 11px; }
+.bs-3 { left: 48%; top: 18%; color: #f59e0b; animation-delay: -1.7s; width: 16px; height: 16px; }
+.bs-4 { left: 58%; top: 86%; color: #ec4899; animation-delay: -0.4s; width: 12px; height: 12px; }
+.bs-5 { left: 78%; top: 20%; color: #8b5cf6; animation-delay: -2.1s; }
+.bs-6 { left: 94%; top: 74%; color: #3b82f6; animation-delay: -1.2s; width: 11px; height: 11px; }
+
+@keyframes pipStarburstPop {
+  0%   { transform: translate(-50%, -50%) scale(0.12) rotate(0deg); opacity: 0; }
+  14%  { opacity: 0.85; }
+  52%  { transform: translate(-50%, -50%) scale(1.22) rotate(22deg); opacity: 0.42; }
+  85%  { transform: translate(-50%, -50%) scale(1.65) rotate(36deg); opacity: 0; }
+  100% { transform: translate(-50%, -50%) scale(1.65) rotate(36deg); opacity: 0; }
+}
+
+@keyframes pipSparkTwinkle {
+  0%, 100% { transform: translate(-50%, -50%) scale(0.15) rotate(0deg); opacity: 0; }
+  35%      { transform: translate(-50%, -50%) scale(1.15) rotate(45deg); opacity: 0.95; }
+  65%      { transform: translate(-50%, -50%) scale(0.45) rotate(90deg); opacity: 0.35; }
+}
+
+.partner-slider-dash:hover .burst-node,
+.partner-slider-dash:hover .burst-spark {
+  animation-play-state: paused;
+}
+
+body.theme-dark .partner-slider-dash {
+  background:
+    radial-gradient(circle at 12% 20%, rgba(6, 182, 212, 0.14), transparent 42%),
+    radial-gradient(circle at 88% 80%, rgba(168, 85, 247, 0.14), transparent 45%),
+    var(--surface);
+  border-color: rgba(45, 212, 191, 0.35);
+}
+
+body.theme-dark .burst-node {
+  filter: blur(0.2px) brightness(1.25);
 }
 
 .partner-slider-inner {
+  position: relative;
+  z-index: 1;
   max-width: 1400px;
   margin: 0 auto;
 }
@@ -2043,7 +2175,10 @@ body:not(.portal-student-mode) #btn-operator-login {
   .partner-trail-beam,
   .partner-trail-spark,
   .partner-logo-item::before,
-  .partner-logo-item::after {
+  .partner-logo-item::after,
+  .partner-slider-dash::before,
+  .burst-node,
+  .burst-spark {
     animation: none;
   }
 }

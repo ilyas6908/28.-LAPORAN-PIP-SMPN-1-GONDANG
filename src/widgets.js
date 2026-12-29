@@ -1246,10 +1246,37 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
     const displayNum = formatDisplayPlus62(activeContact.wa);
 
     const { html: notifBoxHtml, info: notifInfo } = buildNotifSectionHtml(cache, includeTeamOnly, schoolTitle);
-    const badgeCount = notifInfo.unreadCount;
+    const badgeCount = notifInfo.items.length;
+    const badgeTxt = badgeCount > 9 ? '9+' : String(badgeCount);
+    const badgeTitle = badgeCount + ' Agenda / Pengumuman PIP aktif' + (notifInfo.unreadCount > 0 ? (' (' + notifInfo.unreadCount + ' belum dibaca)') : '');
     const badgeHtml = badgeCount > 0
-      ? '<span class="wa-notif-badge" id="wa-notif-badge" aria-live="polite" title="' + badgeCount + ' Agenda / Pengumuman belum dibaca">' + (badgeCount > 9 ? '9+' : String(badgeCount)) + '</span>'
+      ? '<span class="wa-notif-badge" id="wa-notif-badge" aria-live="polite" title="' + esc(badgeTitle) + '">' + badgeTxt + '</span>'
       : '<span class="wa-notif-badge" id="wa-notif-badge" style="display:none;" aria-live="polite">0</span>';
+    const topNotifBtn = document.getElementById('btn-topbar-notif');
+    const topNotifBadge = document.getElementById('topbar-notif-badge');
+    if (topNotifBadge) {
+      if (badgeCount > 0) {
+        topNotifBadge.style.display = 'inline-flex';
+        topNotifBadge.textContent = badgeTxt;
+        topNotifBadge.title = badgeTitle;
+      } else {
+        topNotifBadge.style.display = 'none';
+        topNotifBadge.textContent = '0';
+      }
+    }
+    if (topNotifBtn) {
+      topNotifBtn.classList.toggle('has-notifs', badgeCount > 0);
+      topNotifBtn.title = badgeCount > 0 ? badgeTitle : 'Belum ada agenda/pengumuman PIP aktif';
+      if (!topNotifBtn.dataset.waBound) {
+        topNotifBtn.dataset.waBound = '1';
+        topNotifBtn.addEventListener('click', () => {
+          isOpen = true;
+          render();
+          const inp = document.getElementById('wa-custom-msg');
+          if (inp) inp.focus();
+        });
+      }
+    }
 
     const recipientChipsHtml = contacts
       .map(

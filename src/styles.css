@@ -2236,22 +2236,79 @@ body.theme-dark .burst-node {
   position: absolute;
   top: -5px;
   right: -5px;
-  min-width: 22px;
-  height: 22px;
+  min-width: 23px;
+  height: 23px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #dc2626;
+  background: #ef4444;
   color: #ffffff;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 2px solid #ffffff;
-  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.55);
-  z-index: 3;
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.8), 0 4px 12px rgba(220, 38, 38, 0.65);
+  z-index: 4;
   pointer-events: none;
-  animation: pipWaPulse 1.8s ease-in-out infinite;
+  animation: pipWaBlink 1.15s ease-in-out infinite;
+}
+.topbar-notif-btn {
+  position: relative;
+}
+.topbar-notif-btn.has-notifs svg {
+  animation: pipBellSwing 2.2s ease-in-out infinite;
+  transform-origin: top center;
+}
+.topbar-notif-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.8), 0 2px 8px rgba(220, 38, 38, 0.65);
+  pointer-events: none;
+  animation: pipWaBlink 1.15s ease-in-out infinite;
+}
+@keyframes pipWaBlink {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.78), 0 2px 10px rgba(220, 38, 38, 0.6);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.18);
+    box-shadow: 0 0 0 7px rgba(239, 68, 68, 0), 0 4px 14px rgba(239, 68, 68, 0.9);
+  }
+}
+@keyframes pipBellSwing {
+  0%, 72%, 100% { transform: rotate(0deg); }
+  78% { transform: rotate(14deg); }
+  84% { transform: rotate(-12deg); }
+  90% { transform: rotate(8deg); }
+  95% { transform: rotate(-5deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wa-notif-badge,
+  .topbar-notif-badge {
+    animation: none;
+    opacity: 1 !important;
+  }
+  .topbar-notif-btn.has-notifs svg {
+    animation: none;
+  }
 }
 
 .wa-notif-box {

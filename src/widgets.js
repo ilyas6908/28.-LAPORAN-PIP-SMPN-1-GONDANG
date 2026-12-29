@@ -1145,6 +1145,7 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
   if (!rootEl) return;
 
   let isOpen = waWidgetCtrl && waWidgetCtrl.rootEl === rootEl ? waWidgetCtrl.getIsOpen() : false;
+  let isNotifOnly = false;
   let selectedIdx = 0;
   let customMessage = 'Halo Tim PIP SMPN 1 Gondang, saya ingin bertanya mengenai laporan / pencairan PIP.';
 
@@ -1180,13 +1181,20 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
     return 'https://wa.me/' + intl + '?text=' + encodeURIComponent(msgText || '');
   };
 
-  const buildNotifSectionHtml = (cache, includeTeamOnly, schoolTitle) => {
+  const buildNotifSectionHtml = (cache, includeTeamOnly, schoolTitle, notifOnlyMode = false) => {
     const info = getPipNotificationsFromCache(cache, { includeTeamOnly, maxDaysAhead: 30 });
     const muted = isPipNotifMuted();
+    const readOnlyView = Boolean(notifOnlyMode || !includeTeamOnly);
     if (!info.items.length) {
+      if (notifOnlyMode) {
+        return {
+          html: '<div class="wa-notif-box"><div class="wa-notif-empty">Belum ada agenda atau pengumuman PIP aktif saat ini.</div></div>',
+          info
+        };
+      }
       return { html: '', info };
     }
-    const topItems = info.items.slice(0, 4);
+    const topItems = readOnlyView ? info.items.slice(0, 25) : info.items.slice(0, 4);
     const shareText =
       'INFO AGENDA PIP ' + schoolTitle + ':\n' +
       topItems
@@ -1198,37 +1206,54 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
         const tagCls = it.daysUntil === 0
           ? 'is-today'
           : (it.urgency === 'deadline' ? 'is-deadline' : (it.daysUntil === 1 ? 'is-soon' : (it.urgency === 'cair' ? 'is-cair' : '')));
-        const rowCls = (!it.isRead ? ' is-unread' : '') + (it.daysUntil === 0 || it.urgency === 'deadline' ? ' is-urgent-row' : '');
-        return (
-          '<button type="button" class="wa-notif-item' + rowCls + '" data-wa-notif-id="' + esc(it.id) + '" data-wa-notif-iso="' + esc(it.date) + '">' +
+        const rowCls = (!readOnlyView && !it.isRead ? ' is-unread' : '') + (it.daysUntil === 0 || it.urgency === 'deadline' ? ' is-urgent-row' : '') + (readOnlyView ? ' is-readonly' : '');
+        const innerHtml =
           '  <div class="wa-notif-meta">' +
           '    <span class="wa-notif-tag ' + tagCls + '">' + esc(it.countdownLabel || it.kindLabel) + '</span>' +
           (it.isTeam ? '<span class="wa-notif-tag is-team">TIM PIP</span>' : '') +
           '    <small>' + esc(formatIndonesianLetterDate(it.date)) + '</small>' +
           '  </div>' +
           '  <div class="wa-notif-title">' + esc(it.title) + '</div>' +
-          (it.detail ? '<div class="wa-notif-detail">' + esc(it.detail) + '</div>' : '') +
+          (it.detail ? '<div class="wa-notif-detail">' + esc(it.detail) + '</div>' : '');
+        if (readOnlyView) {
+          return '<div class="wa-notif-item' + rowCls + '">' + innerHtml + '</div>';
+        }
+        return (
+          '<button type="button" class="wa-notif-item' + rowCls + '" data-wa-notif-id="' + esc(it.id) + '" data-wa-notif-iso="' + esc(it.date) + '">' +
+          innerHtml +
           '</button>'
         );
       })
       .join('');
 
+    const headToolsHtml = readOnlyView
+      ? ''
+      : [
+          '    <div class="wa-notif-head-tools">',
+          '      <button type="button" id="wa-notif-mute-btn" class="wa-mute-btn" title="' + (muted ? 'Nyalakan suara notifikasi' : 'Bisukan suara notifikasi') + '">' + (muted ? '&#128263;' : '&#128276;') + '</button>',
+          info.unreadCount > 0
+            ? '      <button type="button" id="wa-notif-mark-all" class="wa-link-btn">Tandai Dibaca</button>'
+            : '      <span class="wa-read-pill">Terbaca</span>',
+          '    </div>'
+        ].join('');
+
+    const actionsHtml = readOnlyView
+      ? ''
+      : [
+          '  <div class="wa-notif-actions">',
+          '    <button type="button" id="wa-notif-open-cal">Buka Kalender</button>',
+          '    <a href="https://wa.me/?text=' + encodeURIComponent(shareText) + '" target="_blank" rel="noopener noreferrer">Bagikan WA</a>',
+          '  </div>'
+        ].join('');
+
     const html = [
       '<div class="wa-notif-box">',
       '  <div class="wa-notif-head">',
       '    <strong>Agenda &amp; Pengumuman (' + info.items.length + ')</strong>',
-      '    <div class="wa-notif-head-tools">',
-      '      <button type="button" id="wa-notif-mute-btn" class="wa-mute-btn" title="' + (muted ? 'Nyalakan suara notifikasi' : 'Bisukan suara notifikasi') + '">' + (muted ? '&#128263;' : '&#128276;') + '</button>',
-      info.unreadCount > 0
-        ? '      <button type="button" id="wa-notif-mark-all" class="wa-link-btn">Tandai Dibaca</button>'
-        : '      <span class="wa-read-pill">Terbaca</span>',
-      '    </div>',
+      headToolsHtml,
       '  </div>',
       rowsHtml,
-      '  <div class="wa-notif-actions">',
-      '    <button type="button" id="wa-notif-open-cal">Buka Kalender</button>',
-      '    <a href="https://wa.me/?text=' + encodeURIComponent(shareText) + '" target="_blank" rel="noopener noreferrer">Bagikan WA</a>',
-      '  </div>',
+      actionsHtml,
       '</div>'
     ].join('');
 
@@ -1245,7 +1270,7 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
     const activeContact = contacts[selectedIdx] || contacts[0];
     const displayNum = formatDisplayPlus62(activeContact.wa);
 
-    const { html: notifBoxHtml, info: notifInfo } = buildNotifSectionHtml(cache, includeTeamOnly, schoolTitle);
+    const { html: notifBoxHtml, info: notifInfo } = buildNotifSectionHtml(cache, includeTeamOnly, schoolTitle, isNotifOnly);
     const badgeCount = notifInfo.items.length;
     const badgeTxt = badgeCount > 9 ? '9+' : String(badgeCount);
     const badgeTitle = badgeCount + ' Agenda / Pengumuman PIP aktif' + (notifInfo.unreadCount > 0 ? (' (' + notifInfo.unreadCount + ' belum dibaca)') : '');
@@ -1270,10 +1295,14 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
       if (!topNotifBtn.dataset.waBound) {
         topNotifBtn.dataset.waBound = '1';
         topNotifBtn.addEventListener('click', () => {
-          isOpen = true;
+          if (isOpen && isNotifOnly) {
+            isOpen = false;
+            isNotifOnly = false;
+          } else {
+            isOpen = true;
+            isNotifOnly = true;
+          }
           render();
-          const inp = document.getElementById('wa-custom-msg');
-          if (inp) inp.focus();
         });
       }
     }
@@ -1299,14 +1328,17 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
 
     rootEl.innerHTML = [
       '<div class="wa-float-container">',
-      '  <div class="wa-float-bubble', isOpen ? ' is-open' : '', '" id="wa-float-bubble" role="dialog" aria-label="Notifikasi Agenda PIP &amp; WhatsApp Helpdesk" aria-hidden="', isOpen ? 'false' : 'true', '">',
+      '  <div class="wa-float-bubble', isOpen ? ' is-open' : '', isNotifOnly ? ' is-notif-only' : '', '" id="wa-float-bubble" role="dialog" aria-label="Notifikasi Agenda PIP &amp; WhatsApp Helpdesk" aria-hidden="', isOpen ? 'false' : 'true', '">',
       '    <div class="wa-bubble-head">',
       '      <div class="wa-bubble-avatar" aria-hidden="true">',
-      '        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.79 14.11c-.24.68-1.42 1.3-1.95 1.38-.52.08-1.18.11-1.91-.12-.44-.14-1-.33-1.72-.64-3.02-1.31-4.99-4.37-5.14-4.57-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.05-2.52.27-.3.6-.38.8-.38h.58c.19 0 .44-.07.69.53.26.62.87 2.13.95 2.28.08.15.13.33.02.53-.1.2-.15.33-.3.5-.15.17-.32.38-.45.51-.15.15-.31.31-.13.61.18.3.79 1.3 1.7 2.11 1.17 1.04 2.15 1.36 2.45 1.51.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.41-.25.68-.15.28.1 1.77.83 2.07.98.3.15.5.22.58.35.08.13.08.74-.16 1.42z"/></svg>',
+      isNotifOnly
+        ? '        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>'
+        : '        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.79 14.11c-.24.68-1.42 1.3-1.95 1.38-.52.08-1.18.11-1.91-.12-.44-.14-1-.33-1.72-.64-3.02-1.31-4.99-4.37-5.14-4.57-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.05-2.52.27-.3.6-.38.8-.38h.58c.19 0 .44-.07.69.53.26.62.87 2.13.95 2.28.08.15.13.33.02.53-.1.2-.15.33-.3.5-.15.17-.32.38-.45.51-.15.15-.31.31-.13.61.18.3.79 1.3 1.7 2.11 1.17 1.04 2.15 1.36 2.45 1.51.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.41-.25.68-.15.28.1 1.77.83 2.07.98.3.15.5.22.58.35.08.13.08.74-.16 1.42z"/></svg>',
       '      </div>',
       '      <div class="wa-bubble-title">',
-      '        <strong>Helpdesk PIP ', esc(schoolTitle), '</strong>',
-      '        <span>Tujuan: ', esc(activeContact.nama), ' (', esc(displayNum), ')</span>',
+      isNotifOnly
+        ? '        <strong>Agenda &amp; Pengumuman PIP</strong><span>Informasi aktif sekolah</span>'
+        : '        <strong>Helpdesk PIP ' + esc(schoolTitle) + '</strong><span>Tujuan: ' + esc(activeContact.nama) + ' (' + esc(displayNum) + ')</span>',
       '      </div>',
       '      <button type="button" class="wa-bubble-close" id="wa-bubble-close" aria-label="Tutup gelembung WhatsApp" title="Tutup">',
       '        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
@@ -1343,9 +1375,14 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
 
     if (toggleBtn) {
       toggleBtn.addEventListener('click', () => {
-        isOpen = !isOpen;
+        if (isOpen && isNotifOnly) {
+          isNotifOnly = false;
+        } else {
+          isOpen = !isOpen;
+          if (!isOpen) isNotifOnly = false;
+        }
         render();
-        if (isOpen) {
+        if (isOpen && !isNotifOnly) {
           const inp = document.getElementById('wa-custom-msg');
           if (inp) inp.focus();
         }
@@ -1355,6 +1392,7 @@ export function initFloatingWhatsappWidget(rootEl, getProfilFn, options = {}) {
     if (closeBtn) {
       closeBtn.addEventListener('click', () => {
         isOpen = false;
+        isNotifOnly = false;
         render();
       });
     }

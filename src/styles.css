@@ -2410,12 +2410,36 @@ body.theme-dark .burst-node {
   margin-top: 0.15rem;
   color: var(--navy);
 }
+.wa-notif-item.is-readonly {
+  cursor: default;
+}
+.wa-notif-item.is-readonly:hover {
+  border-color: var(--border);
+}
 .wa-notif-detail {
-  font-size: 0.67rem;
+  font-size: 0.72rem;
   color: #64748b;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.45;
+  margin-top: 0.15rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.wa-notif-empty {
+  font-size: 0.76rem;
+  color: #64748b;
+  text-align: center;
+  padding: 0.75rem 0.5rem;
+}
+.wa-float-bubble.is-notif-only .wa-greeting-msg,
+.wa-float-bubble.is-notif-only .wa-recipient-list,
+.wa-float-bubble.is-notif-only .wa-topic-list,
+.wa-float-bubble.is-notif-only .wa-msg-input,
+.wa-float-bubble.is-notif-only .wa-send-cta {
+  display: none !important;
+}
+.wa-float-bubble.is-notif-only .wa-notif-box {
+  max-height: 360px;
+  margin-bottom: 0;
 }
 .wa-notif-actions {
   display: flex;

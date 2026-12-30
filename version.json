@@ -1,5 +1,5 @@
 {
-  "version": "1.12.4",
-  "releasedAt": "2026-12-28",
-  "notes": "Infinite Logo Slider Mitra PIP dilengkapi efek sinar meledak-ledak cantik (starburst & kilau bintang), tepi cahaya berputar, hover pause, serta link resmi langsung ke halaman web masing-masing mitra (Profil Sekolah Kemendikdasmen, Dispendik Mojokerto, Tabungan BRI SimPel, Puslapdik Kemendikdasmen, SIPINTAR PIP, dan Panduan Verifikasi Tim PIP)."
+  "version": "1.12.5",
+  "releasedAt": "2026-12-30",
+  "notes": "Smart Floating Menu Tooltip Engine: petunjuk otomatis saat kursor mengarah ke seluruh menu tab, dock bawah, laci Lainnya, kalender, dan mitra PIP."
 }

@@ -1665,3 +1665,129 @@ export function initPipBottomDock({ onSelectTab, onOpenCalendar, onLogin, onLock
   pipDockCtrl = { update: renderDock };
   renderDock();
 }
+
+/* =========================================================================
+   SMART FLOATING MENU TOOLTIP ENGINE (SIM-PIP SMPN 1 Gondang)
+   ========================================================================= */
+(function initPipMenuTooltips() {
+  if (typeof document === 'undefined' || window.__pipTipInit) return;
+  window.__pipTipInit = true;
+  var STORE_KEY = 'pip_menu_tooltip_v1';
+  var enabled = true;
+  try { if (localStorage.getItem(STORE_KEY) === '0') enabled = false; } catch (e) {}
+
+  var TAB_TIPS = {
+    dashboard: ['Dashboard PIP', 'Ringkasan statistik penerima PIP, progres kelengkapan berkas, kalender berbingkai warna mengalir & slider mitra resmi.'],
+    siswa: ['Data Siswa Penerima', 'Kelola daftar penerima PIP, filter kelas/tahap/status laporan, cek kelengkapan 6 berkas & salin NISN.'],
+    cetak: ['Cetak Dokumen PIP', 'Cetak SK penerima, rekap laporan pembukuan, tanda terima, dan bundel berkas dinas siap cetak.'],
+    nominasi: ['Nominasi & Aktivasi', 'Pantau daftar nominasi penerima baru serta progres aktivasi rekening BRI SimPel.'],
+    lapor: ['Lapor Dana & Foto PIP', 'Formulir unggah 6 berkas wajib: foto pencairan, barang & nota, akta lahir, KTP ayah/ibu, dan KK.'],
+    petunjuk: ['Petunjuk Penggunaan', 'Panduan lengkap alur pencairan, aktivasi SimPel, cara unggah foto bukti & pelaporan ke Dinas Pendidikan.'],
+    nota: ['Pembukuan & Nota', 'Catat rincian penggunaan dana PIP beserta foto barang/nota pembelian agar pembukuan rapi & akuntabel.'],
+    wali: ['Rekap Wali Kelas', 'Pemantauan status pengumpulan laporan PIP per kelas untuk memudahkan koordinasi wali kelas.'],
+    dokumen_tim: ['Dokumen Tim PIP', 'Kelola SK Tim PIP, surat pemberitahuan, serta arsip resmi koordinasi penerima PIP.'],
+    sync: ['Sinkron Cloud 2 Arah', 'Hubungkan Google Apps Script (MasterPIP) untuk sinkronisasi 2 arah antara 28. LAPORAN PIP dan SIM Sekolah Pro.'],
+    pengaturan: ['Pengaturan PIP', 'Atur identitas sekolah, tahap pencairan, pejabat penandatangan, keamanan PIN & cadangan data.']
+  };
+
+  var tipEl = null, showT = null, hideT = null, curEl = null, lastAt = 0, sEl = null, sTitle = '';
+  function ensure() {
+    if (tipEl && tipEl.isConnected) return tipEl;
+    tipEl = document.createElement('div');
+    tipEl.id = 'pipMenuHoverTip';
+    tipEl.className = 'sim-hover-tip';
+    tipEl.setAttribute('role', 'tooltip');
+    document.body.appendChild(tipEl);
+    return tipEl;
+  }
+  function restoreTitle() {
+    if (sEl && sTitle) { try { sEl.setAttribute('title', sTitle); } catch (e) {} }
+    sEl = null; sTitle = '';
+  }
+  function clean(s) { return String(s || '').replace(/\s+/g, ' ').replace(/[↗→‹›×]/g, '').trim(); }
+  function escH(s) { return String(s || '').replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function resolve(el) {
+    if (!el || !el.getAttribute) return null;
+    if (el.hasAttribute('data-pip-more')) return { t: 'Semua Menu (Lainnya)', d: 'Buka laci daftar menu tambahan (Nota, Wali Kelas, Dokumen Tim, Sinkron Cloud & Pengaturan).', g: 'Dock Bawah', h: 'Klik untuk membuka laci' };
+    var tk = el.getAttribute('data-tab') || el.getAttribute('data-pip-dock');
+    if (tk && TAB_TIPS[tk]) {
+      var isDock = el.classList && el.classList.contains('pip-dock-btn');
+      var isDrawer = el.classList && el.classList.contains('drawer-item');
+      return { t: TAB_TIPS[tk][0], d: TAB_TIPS[tk][1], g: isDock ? 'Dock Bawah' : (isDrawer ? 'Menu Laci' : 'Menu PIP'), h: 'Klik untuk membuka' };
+    }
+    if (el.getAttribute('data-cal-nav') === 'prev') return { t: 'Bulan Sebelumnya', d: 'Geser tampilan kalender agenda PIP ke bulan sebelumnya.', g: 'Kalender', h: '' };
+    if (el.getAttribute('data-cal-nav') === 'next') return { t: 'Bulan Berikutnya', d: 'Geser tampilan kalender agenda PIP ke bulan berikutnya.', g: 'Kalender', h: '' };
+    if (el.classList && el.classList.contains('partner-card-link')) {
+      return { t: clean(el.getAttribute('title') || el.textContent) || 'Mitra PIP', d: 'Klik untuk langsung membuka halaman web resmi mitra ini di tab baru.', g: 'Mitra PIP', h: 'Buka tautan eksternal' };
+    }
+    var rawT = el.getAttribute('title') || el.getAttribute('aria-label');
+    if (rawT && el.closest && el.closest('header, nav, .nav-bar, .pip-dock-fixed, .drawer-panel')) {
+      return { t: clean(el.textContent) || 'Aksi Cepat', d: rawT, g: 'Aksi', h: '' };
+    }
+    return null;
+  }
+  function place(target, tip) {
+    var r = target.getBoundingClientRect();
+    var vw = window.innerWidth || 1280, vh = window.innerHeight || 720;
+    tip.style.left = '0px'; tip.style.top = '0px';
+    var tw = tip.offsetWidth || 240, th = tip.offsetHeight || 80, gap = 10;
+    var inDock = target.closest && target.closest('.pip-dock-fixed, .pip-dock');
+    var left = r.left + (r.width - tw) / 2;
+    var top = (inDock || r.top > vh - th - 60) ? (r.top - th - gap) : (r.bottom + gap);
+    if (top < 8) top = r.bottom + gap;
+    if (top + th > vh - 8) top = r.top - th - gap;
+    tip.style.left = Math.round(Math.max(8, Math.min(vw - tw - 8, left))) + 'px';
+    tip.style.top = Math.round(Math.max(8, Math.min(vh - th - 8, top))) + 'px';
+  }
+  function show(target) {
+    if (!enabled) return;
+    if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) return;
+    var inf = resolve(target); if (!inf) return;
+    var tip = ensure();
+    restoreTitle();
+    var ot = target.getAttribute('title');
+    if (ot) { sEl = target; sTitle = ot; target.removeAttribute('title'); }
+    tip.innerHTML = '<div class="sim-hover-tip-head"><span class="sim-hover-tip-title">' + escH(inf.t) + '</span><span class="sim-hover-tip-tag">' + escH(inf.g) + '</span></div><p class="sim-hover-tip-desc">' + escH(inf.d) + '</p>' + (inf.h ? '<div class="sim-hover-tip-hint">' + escH(inf.h) + '</div>' : '');
+    place(target, tip);
+    tip.classList.add('is-visible');
+    lastAt = Date.now();
+  }
+  function hide(imm) {
+    if (showT) { clearTimeout(showT); showT = null; }
+    if (hideT) { clearTimeout(hideT); hideT = null; }
+    var fn = function () { if (tipEl) tipEl.classList.remove('is-visible'); restoreTitle(); curEl = null; };
+    if (imm) fn(); else hideT = setTimeout(fn, 60);
+  }
+  var SEL = '.nav-btn[data-tab],.drawer-item[data-tab],.pip-dock-btn[data-pip-dock],[data-pip-more],[data-cal-nav],.partner-card-link,header [title],nav [title]';
+  document.addEventListener('pointerover', function (e) {
+    if (e.pointerType === 'touch') return;
+    var t = e.target && e.target.closest ? e.target.closest(SEL) : null;
+    if (!t || (curEl === t && tipEl && tipEl.classList.contains('is-visible'))) return;
+    if (hideT) { clearTimeout(hideT); hideT = null; }
+    if (showT) clearTimeout(showT);
+    curEl = t;
+    showT = setTimeout(function () { show(t); }, (Date.now() - lastAt < 550) ? 40 : 170);
+  }, true);
+  document.addEventListener('pointerout', function (e) {
+    if (!curEl) return;
+    var rel = e.relatedTarget;
+    if (rel && curEl.contains && curEl.contains(rel)) return;
+    if (!(rel && rel.closest && rel.closest(SEL))) hide(false);
+  }, true);
+  document.addEventListener('pointerdown', function () { hide(true); }, true);
+  document.addEventListener('scroll', function () { hide(true); }, true);
+  document.addEventListener('focusin', function (e) {
+    var t = e.target && e.target.closest ? e.target.closest(SEL) : null;
+    if (t) { curEl = t; showT = setTimeout(function () { show(t); }, 100); }
+  }, true);
+  document.addEventListener('focusout', function () { hide(true); }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') hide(true);
+    if (e.altKey && (e.key === 'h' || e.key === 'H')) {
+      enabled = !enabled;
+      try { localStorage.setItem(STORE_KEY, enabled ? '1' : '0'); } catch (err) {}
+      if (!enabled) hide(true);
+    }
+  });
+  window.PipMenuTooltip = { isEnabled: function () { return enabled; }, setEnabled: function (v) { enabled = !!v; try { localStorage.setItem(STORE_KEY, enabled ? '1' : '0'); } catch (err) {} if (!enabled) hide(true); }, resolve: resolve };
+})();

@@ -108,7 +108,7 @@ import {
   toggleThemeMode
 } from './widgets.js';
 
-const APP_VERSION = '1.12.4';
+const APP_VERSION = '1.12.5';
 
 let masterSyncTimer = null;
 let masterSyncInFlight = false;

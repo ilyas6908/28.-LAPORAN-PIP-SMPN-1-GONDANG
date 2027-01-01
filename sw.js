@@ -1,4 +1,4 @@
-const CACHE_NAME = 'simpip-smpn1-v1.12.5';
+const CACHE_NAME = 'simpip-smpn1-v1.13.0';
 
 const CORE_ASSETS = [
   './',
@@ -13,6 +13,7 @@ const CORE_ASSETS = [
   './src/exporters.js',
   './src/widgets.js',
   './src/app.js',
+  './src/update-notifier.js',
   './gas-receiver/Code.gs',
   './vendor/xlsx.full.min.js',
   './vendor/docx.umd.js',

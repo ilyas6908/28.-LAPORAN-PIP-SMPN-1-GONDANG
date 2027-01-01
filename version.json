@@ -1,5 +1,27 @@
 {
-  "version": "1.12.5",
-  "releasedAt": "2026-12-30",
-  "notes": "Smart Floating Menu Tooltip Engine: petunjuk otomatis saat kursor mengarah ke seluruh menu tab, dock bawah, laci Lainnya, kalender, dan mitra PIP."
+  "name": "SIM-PIP SMPN 1 Gondang",
+  "version": "1.13.0",
+  "build": 14,
+  "releasedAt": "2027-01-01",
+  "notes": "Kartu notifikasi Pembaruan Aplikasi seragam (ikon sparkle, Riwayat Versi, Mengerti, anti-loop & deteksi otomatis versi terbaru dari version.json) yang adaptif mode gelap/terang & responsif semua perangkat.",
+  "history": [
+    {
+      "version": "1.13.0",
+      "build": 14,
+      "date": "2027-01-01",
+      "notes": "Pasang kartu notifikasi pembaruan aplikasi seragam (src/update-notifier.js) lengkap dengan modal Riwayat Versi, tombol Mengerti (anti-loop), & Muat Ulang otomatis bila tersedia rilis baru."
+    },
+    {
+      "version": "1.12.5",
+      "build": 13,
+      "date": "2026-12-30",
+      "notes": "Smart Floating Menu Tooltip Engine: petunjuk otomatis saat kursor mengarah ke seluruh menu tab, dock bawah, laci Lainnya, kalender, dan mitra PIP."
+    },
+    {
+      "version": "1.12.4",
+      "build": 12,
+      "date": "2026-12-28",
+      "notes": "Infinite Logo Slider Mitra PIP di bawah 4 kartu statistik Dashboard lengkap dengan animasi marquee halus, starburst & link resmi mitra."
+    }
+  ]
 }

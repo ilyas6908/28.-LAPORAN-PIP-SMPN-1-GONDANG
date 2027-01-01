@@ -1,10 +1,16 @@
 {
   "name": "SIM-PIP SMPN 1 Gondang",
-  "version": "1.13.0",
-  "build": 14,
+  "version": "1.14.0",
+  "build": 15,
   "releasedAt": "2027-01-01",
-  "notes": "Kartu notifikasi Pembaruan Aplikasi seragam (ikon sparkle, Riwayat Versi, Mengerti, anti-loop & deteksi otomatis versi terbaru dari version.json) yang adaptif mode gelap/terang & responsif semua perangkat.",
+  "notes": "Pilar 26 PAKETAPLIKASI.MD: Parade Foto Tim PIP/Guru di sinar memancar Mitra + 3 logo resmi (Kab. Mojokerto, Dies Natalis 44, SMPN 1 Gondang) + bintang meletus, Pita Nama kecil, 3 Tema Bingkai (Emas/Cyan/Merdeka), Galeri hingga 6 foto (dinamis N*8s), & ekspor/impor JSON lintas perangkat.",
   "history": [
+    {
+      "version": "1.14.0",
+      "build": 15,
+      "date": "2027-01-01",
+      "notes": "Terapkan Pilar 26 (src/mitra-showcase.css + src/mitra-showcase.js + 3 PNG logo resmi): sinar aurora, ledakan bintang, parade foto tim PIP + galeri 6 foto, pita nama, 3 tema bingkai (Emas/Cyan/Merdeka), & ekspor/impor JSON siap sinkron."
+    },
     {
       "version": "1.13.0",
       "build": 14,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'simpip-smpn1-v1.13.0';
+const CACHE_NAME = 'simpip-smpn1-v1.14.0';
 
 const CORE_ASSETS = [
   './',
@@ -6,6 +6,7 @@ const CORE_ASSETS = [
   './manifest.webmanifest',
   './version.json',
   './src/styles.css',
+  './src/mitra-showcase.css',
   './src/seed-data.js',
   './src/db.js',
   './src/importer.js',
@@ -13,6 +14,7 @@ const CORE_ASSETS = [
   './src/exporters.js',
   './src/widgets.js',
   './src/app.js',
+  './src/mitra-showcase.js',
   './src/update-notifier.js',
   './gas-receiver/Code.gs',
   './vendor/xlsx.full.min.js',
@@ -22,6 +24,9 @@ const CORE_ASSETS = [
   './vendor/jszip.min.js',
   './assets/img/logo-mojokerto.png',
   './assets/img/logo-smpn1.png',
+  './assets/img/logos/kab-mojokerto.png',
+  './assets/img/logos/dies-natalis-44.png',
+  './assets/img/logos/smpn1-gondang.png',
   './assets/img/banner-pemanfaatan.png',
   './assets/img/stempel-ttd.png',
   './assets/icons/icon-192.png',

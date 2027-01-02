@@ -1,10 +1,16 @@
 {
   "name": "SIM-PIP SMPN 1 Gondang",
-  "version": "1.16.0",
-  "build": 17,
+  "version": "1.17.0",
+  "build": 18,
   "releasedAt": "2027-01-02",
-  "notes": "Pindahkan Parade Foto Sinar Memancar Mitra + Marquee Logo Resmi ke bagian paling atas Dashboard Utama sesuai standar terbaru PAKETAPLIKASI.MD.",
+  "notes": "Terapkan Pilar 11b (Navbar 2 baris + garis menyala berjalan 4 warna: Hijau, Merah, Biru, Kuning) sesuai standar PAKETAPLIKASI.MD.",
   "history": [
+    {
+      "version": "1.17.0",
+      "build": 18,
+      "date": "2027-01-02",
+      "notes": "Terapkan Pilar 11b: tata letak Navbar 2 baris rapi dengan bingkai cahaya berjalan 4 warna (Hijau, Merah, Biru, Kuning) adaptif & hemat daya."
+    },
     {
       "version": "1.16.0",
       "build": 17,

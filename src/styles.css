@@ -3561,3 +3561,93 @@ body.theme-light .sim-hover-tip {
 [data-theme="light"] .sim-hover-tip-desc, body.theme-light .sim-hover-tip-desc { color: #334155; }
 .sim-hover-tip-hint { margin-top: 6px; padding-top: 5px; border-top: 1px dashed rgba(148, 163, 184, 0.28); font-size: 0.67rem; font-weight: 600; color: #94a3b8; }
 @media (hover: none), (pointer: coarse) { .sim-hover-tip { display: none !important; } }
+
+/* =========================================================================
+   PILAR 11b: NAVBAR 2 BARIS + GARIS MENYALA BERJALAN 4 WARNA
+   Hijau (#10b981) -> Merah (#ef4444) -> Biru (#3b82f6) -> Kuning (#eab308)
+   ========================================================================= */
+@property --nav-glow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes navGlowSpin {
+  to { --nav-glow-angle: 360deg; }
+}
+.topbar-inner.topbar-two-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.45rem;
+  padding: 0.5rem 1rem 0.6rem;
+}
+.topbar-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+  width: 100%;
+}
+.topbar-row-menu {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+.topbar-glow-rail {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  border-radius: 14px;
+  padding: 2.2px;
+  background: conic-gradient(
+    from var(--nav-glow-angle),
+    #10b981 0deg,
+    #22c55e 45deg,
+    #ef4444 95deg,
+    #f97316 140deg,
+    #3b82f6 195deg,
+    #06b6d4 245deg,
+    #eab308 300deg,
+    #facc15 330deg,
+    #10b981 360deg
+  );
+  animation: navGlowSpin 4.5s linear infinite;
+  box-shadow:
+    0 0 14px rgba(16, 185, 129, 0.28),
+    0 0 18px rgba(59, 130, 246, 0.22),
+    0 4px 14px rgba(0, 0, 0, 0.18);
+}
+.topbar-glow-rail::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 16px;
+  background: inherit;
+  filter: blur(8px);
+  opacity: 0.4;
+  z-index: -1;
+  pointer-events: none;
+}
+.topbar-glow-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+  padding: 0.24rem 0.48rem;
+  border-radius: 11.8px;
+  background: rgba(15, 23, 42, 0.96);
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+.topbar-glow-inner::-webkit-scrollbar { display: none; }
+@media (max-width: 960px) {
+  .topbar-row-menu { display: none !important; }
+  .topbar-inner.topbar-two-row { padding: 0.46rem 0.75rem; gap: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar-glow-rail { animation: none; }
+}

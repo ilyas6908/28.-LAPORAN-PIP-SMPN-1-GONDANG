@@ -108,7 +108,33 @@ import {
   toggleThemeMode
 } from './widgets.js';
 
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.18.0';
+const GLOW_MODE_KEY = 'simpip_nav_glow_mode_v1';
+function applyNavGlowMode(mode) {
+  const m = (mode === 'calm' || mode === 'vivid') ? mode : 'normal';
+  document.documentElement.setAttribute('data-nav-glow', m);
+  try { localStorage.setItem(GLOW_MODE_KEY, m); } catch (e) {}
+}
+function initNavGlowEco() {
+  try {
+    applyNavGlowMode(localStorage.getItem(GLOW_MODE_KEY) || 'normal');
+    if (navigator.getBattery && typeof navigator.getBattery === 'function') {
+      navigator.getBattery().then((bat) => {
+        const sync = () => {
+          const low = !bat.charging && typeof bat.level === 'number' && bat.level < 0.2;
+          if (low) document.documentElement.setAttribute('data-nav-glow-eco', '1');
+          else document.documentElement.removeAttribute('data-nav-glow-eco');
+        };
+        sync();
+        if (bat.addEventListener) {
+          bat.addEventListener('levelchange', sync);
+          bat.addEventListener('chargingchange', sync);
+        }
+      }).catch(() => {});
+    }
+  } catch (e) {}
+}
+initNavGlowEco();
 
 let masterSyncTimer = null;
 let masterSyncInFlight = false;
@@ -4246,6 +4272,13 @@ function renderPengaturanView() {
     '        <li><strong>iPhone / iPad (Safari):</strong> Ketuk <strong>Bagikan (Share)</strong> &rarr; <strong>Add to Home Screen</strong>.</li>',
     '      </ul>',
     '      <button type="button" class="btn btn-sm btn-blue" id="btn-check-update-settings">Cek Pembaruan Aplikasi (v', APP_VERSION, ')</button>',
+    '      <div class="glow-mode-group" aria-label="Gaya Animasi Glow Rail">',
+    '        <span style="font-size:0.78rem;font-weight:700;opacity:0.8;">Glow Rail:</span>',
+    '        <button type="button" class="glow-mode-btn', ((() => { try { return localStorage.getItem(GLOW_MODE_KEY) || 'normal'; } catch (e) { return 'normal'; } })() === 'calm' ? ' is-active' : ''), '" data-nav-glow-pick="calm">Tenang</button>',
+    '        <button type="button" class="glow-mode-btn', ((() => { try { return localStorage.getItem(GLOW_MODE_KEY) || 'normal'; } catch (e) { return 'normal'; } })() === 'normal' ? ' is-active' : ''), '" data-nav-glow-pick="normal">Sedang</button>',
+    '        <button type="button" class="glow-mode-btn', ((() => { try { return localStorage.getItem(GLOW_MODE_KEY) || 'normal'; } catch (e) { return 'normal'; } })() === 'vivid' ? ' is-active' : ''), '" data-nav-glow-pick="vivid">Menyala</button>',
+    '        <span style="font-size:0.7rem;opacity:0.65;">(otomatis hemat saat baterai &lt;20%)</span>',
+    '      </div>',
     '    </div>',
     '  </div>',
     '</div>',
@@ -4371,6 +4404,14 @@ function renderPengaturanView() {
   if (checkUpdateSettingsBtn) {
     checkUpdateSettingsBtn.addEventListener('click', () => checkForAppUpdate(true));
   }
+  document.querySelectorAll('[data-nav-glow-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = btn.getAttribute('data-nav-glow-pick') || 'normal';
+      applyNavGlowMode(m);
+      document.querySelectorAll('[data-nav-glow-pick]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      showToast('Gaya Glow Rail diatur ke: ' + btn.textContent.trim() + '.');
+    });
+  });
 
   const sBkpZip = document.getElementById('btn-settings-backup-zip');
   if (sBkpZip) sBkpZip.addEventListener('click', (e) => handleDownloadBackupFile('zip', e.currentTarget));

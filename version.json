@@ -1,10 +1,16 @@
 {
   "name": "SIM-PIP SMPN 1 Gondang",
-  "version": "1.17.0",
-  "build": 18,
+  "version": "1.18.0",
+  "build": 19,
   "releasedAt": "2027-01-02",
-  "notes": "Terapkan Pilar 11b (Navbar 2 baris + garis menyala berjalan 4 warna: Hijau, Merah, Biru, Kuning) sesuai standar PAKETAPLIKASI.MD.",
+  "notes": "Tambah kontrol gaya Glow Rail (Tenang / Sedang / Menyala) & Mode Hemat Baterai Otomatis (<20% & tidak mengisi daya) di Pengaturan.",
   "history": [
+    {
+      "version": "1.18.0",
+      "build": 19,
+      "date": "2027-01-02",
+      "notes": "Tambah kontrol gaya Glow Rail (Tenang / Sedang / Menyala) & Mode Hemat Baterai Otomatis (navigator.getBattery()) di menu Pengaturan."
+    },
     {
       "version": "1.17.0",
       "build": 18,

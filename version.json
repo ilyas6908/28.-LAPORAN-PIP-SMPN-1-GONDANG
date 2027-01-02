@@ -1,10 +1,16 @@
 {
   "name": "SIM-PIP SMPN 1 Gondang",
-  "version": "1.15.0",
-  "build": 16,
+  "version": "1.16.0",
+  "build": 17,
   "releasedAt": "2027-01-02",
-  "notes": "Sinkron standar Navigasi Bawah 5-Slot Pill-Glass Teal-Mint (#0F1D22, kapsul aktif rgba(45,212,191,0.12), border rgba(94,234,212,0.34), aksen #5EEAD4) sesuai Pilar 11 PAKETAPLIKASI.MD serta penyelarasan APP_VERSION internal.",
+  "notes": "Pindahkan Parade Foto Sinar Memancar Mitra + Marquee Logo Resmi ke bagian paling atas Dashboard Utama sesuai standar terbaru PAKETAPLIKASI.MD.",
   "history": [
+    {
+      "version": "1.16.0",
+      "build": 17,
+      "date": "2027-01-02",
+      "notes": "Pindahkan Parade Foto Sinar Memancar Mitra ke bagian paling atas Dashboard Utama sesuai pembaruan PAKETAPLIKASI.MD."
+    },
     {
       "version": "1.15.0",
       "build": 16,

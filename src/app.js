@@ -108,7 +108,7 @@ import {
   toggleThemeMode
 } from './widgets.js';
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 
 let masterSyncTimer = null;
 let masterSyncInFlight = false;
@@ -893,6 +893,8 @@ function renderDashboardView() {
       ].join('');
 
   mainEl.innerHTML = [
+    '<section id="partner-slider-root" class="partner-slider-section partner-slider-dash no-print" aria-label="Mitra Layanan PIP"></section>',
+
     '<section class="hero-typing-banner">',
     '  <div class="hero-glow-orb" aria-hidden="true"></div>',
     '  <div class="hero-banner-inner">',
@@ -935,9 +937,7 @@ function renderDashboardView() {
     '  </div>',
     '</div>',
 
-    '<section id="partner-slider-root" class="partner-slider-section partner-slider-dash no-print" aria-label="Mitra Layanan PIP"></section>',
-
-    '<div class="agenda-red-frame">',
+  '<div class="agenda-red-frame">',
     '  <div class="agenda-red-head">',
     '    <h2 class="agenda-red-title">&#128197; Agenda &amp; Pengumuman Penting Kegiatan PIP Sekolah</h2>',
     '    <span class="agenda-red-badge">', unlocked ? 'Klik Tanggal untuk Tambah Agenda / Pengumuman' : 'Pengumuman Resmi Dapat Dibaca Siswa &amp; Wali', '</span>',
